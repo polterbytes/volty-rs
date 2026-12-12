@@ -1,7 +1,7 @@
 # Volty
 
 <p align="center" class="volty-logo">
-  <img src="icon.png" alt="Volty-RS logo" width="220">
+  <img src="icon.png" alt="Volty logo" width="220">
 </p>
 
 Volty is a Windows system-tray battery monitor for supported HID devices and
@@ -14,7 +14,7 @@ Volty is a hobby project with limited hardware validation. Device support and
 battery readings are best-effort; Volty is not production-ready and is not
 affiliated with Logitech.
 
-![Volty battery tray tooltip, light-theme right-click menu, and low-battery alert](hero.png)
+![Volty battery history dashboard, tray icon styles, and low-battery alert](hero.png)
 
 ## Start here
 
@@ -28,9 +28,8 @@ affiliated with Logitech.
 - Windows 10/11, 64-bit x86; standalone executable, no installer.
 - Theme-aware battery tray icon and menu, per-device monitoring, configurable
   low-battery alerts, estimated time remaining, and local history.
-- Left-click the tray icon to open the responsive battery-history dashboard in
-  a native WebView2 window, with a browser fallback; right-click for device
-  stats and other actions.
+- Left-click the tray icon to open the native battery-history dashboard.
+  Right-click for device stats and other actions.
 - Hardware captures can be inspected and replayed locally; Volty never uploads
   diagnostics automatically.
 - The default build monitors HID devices, XInput gamepads, and Bluetooth

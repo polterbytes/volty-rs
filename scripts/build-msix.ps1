@@ -27,7 +27,7 @@
 
 .PARAMETER AssetsDirectory
     Optional folder with Square44x44Logo.png, Square150x150Logo.png, and
-    StoreLogo.png. Without it, assets are generated from the tray icon.
+    StoreLogo.png. Without it, assets are generated from the Volty app icon.
 
 .PARAMETER SkipBuild
     Reuse the existing build from target/package-managed instead of compiling.
@@ -367,7 +367,7 @@ foreach ($arch in $architectures) {
         $cargoArguments = @(
             'build', '--locked', '--manifest-path', (Join-Path $repoRoot 'Cargo.toml'),
             '--package', 'volty-tray', '--target', $triple, '--target-dir', $managedTarget,
-            '--no-default-features', '--features', 'bluetooth'
+            '--no-default-features', '--features', 'bluetooth,dashboard'
         )
         if ($Configuration -eq 'Release') {
             $cargoArguments += '--release'

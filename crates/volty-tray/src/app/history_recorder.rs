@@ -13,7 +13,6 @@ use std::{
     },
     thread::{self, JoinHandle},
 };
-use volty_battery::BatteryState;
 
 const QUEUE_CAPACITY: usize = 32;
 
@@ -78,12 +77,7 @@ impl HistoryRecorder {
             name: reading.label.display(),
             recorded_at,
             percent: reading.battery.percentage.exact(),
-            charging: matches!(
-                reading.battery.state,
-                BatteryState::Charging
-                    | BatteryState::ChargingNearlyFull
-                    | BatteryState::ChargingSlow
-            ),
+            charging: super::is_charging(reading.battery.state),
             voltage_mv: reading.battery.voltage_mv,
         })
     }
@@ -138,7 +132,12 @@ fn record_samples(
             )),
         };
         match result {
-            Ok(_) => last_error = None,
+            Ok(inserted) => {
+                if inserted {
+                    crate::dashboard::notify_dashboard();
+                }
+                last_error = None;
+            }
             Err(message) => {
                 if stopping.load(Ordering::Relaxed) {
                     warn(format!("{message}; stopped flushing battery history"));
