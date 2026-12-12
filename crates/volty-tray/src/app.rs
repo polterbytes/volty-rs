@@ -46,7 +46,6 @@ use crate::{
     config::{config_path, AppConfig, LogLevel},
     dashboard::live::{LiveDevice, LiveLevel, LivePublisher, LiveReading},
     diagnose::show_diagnose_window,
-    history::{unix_now, HistorySample},
     logging::FileLogger,
     report::generate_diagnostic_report,
     state::{local_state_path, DeviceState, TrayIconStyle, TrayIconTheme},
@@ -101,7 +100,6 @@ struct App {
     next_ui_refresh: Instant,
     liveness: Liveness,
     history: Option<HistoryRecorder>,
-    history_error: Option<String>,
     #[cfg(feature = "self-update")]
     update_operation_running: bool,
     #[cfg(feature = "self-update")]
@@ -125,13 +123,13 @@ pub fn run() -> Result<(), Box<dyn Error>> {
             eprintln!("{message}; could not record the error: {log_error}");
         }
     }
+    let history_stopped = app.stop_history();
     let _ = app.record_event(LogLevel::Info, "Volty stopped");
     app.liveness.clean_exit();
     let flushed = app.flush_discharge_rates(true);
-    let history = app.history.take().map_or(Ok(()), HistoryRecorder::finish);
     result
         .and(flushed.map_err(Into::into))
-        .and(history.map_err(Into::into))
+        .and(history_stopped.map_err(Into::into))
         .and(dashboard_shutdown.map_err(Into::into))
 }
 impl App {
@@ -188,21 +186,6 @@ impl App {
                 &message,
             )?;
         }
-        let history = match HistoryRecorder::start() {
-            Ok(store) => Some(store),
-            Err(error) => {
-                record_event(
-                    &mut diagnostic_log,
-                    &mut file_logger,
-                    started,
-                    LogLevel::Warn,
-                    &format!(
-                        "Could not open battery history; samples will not be recorded this run: {error}"
-                    ),
-                )?;
-                None
-            }
-        };
         for warning in &startup.warnings {
             record_event(
                 &mut diagnostic_log,
@@ -295,7 +278,7 @@ impl App {
             }
         }
 
-        Ok(Self {
+        let mut app = Self {
             started,
             diagnostic_log,
             file_logger,
@@ -322,15 +305,16 @@ impl App {
             preferences_changed,
             next_ui_refresh: Instant::now() + UI_REFRESH_INTERVAL,
             liveness,
-            history,
-            history_error: None,
+            history: None,
             #[cfg(feature = "self-update")]
             update_operation_running: false,
             #[cfg(feature = "self-update")]
             next_update_check: Instant::now() + UPDATE_CHECK_INTERVAL,
             #[cfg(feature = "self-update")]
             available_update: None,
-        })
+        };
+        app.start_history()?;
+        Ok(app)
     }
 
     fn run_loop(&mut self) -> Result<(), Box<dyn Error>> {
@@ -361,9 +345,11 @@ impl App {
             }
             self.process_config_events()?;
             self.reload_config_if_due()?;
-            self.process_history_feedback()?;
             self.process_poll_results()?;
             self.process_system_events()?;
+            while let Some(message) = self.history.as_ref().and_then(HistoryRecorder::warning) {
+                self.record_event(LogLevel::Warn, &message)?;
+            }
             self.refresh_ui_if_due()?;
             #[cfg(feature = "self-update")]
             self.check_update_if_due()?;
@@ -401,17 +387,6 @@ impl App {
         }
         if events & wake::APPEARANCE != 0 {
             self.refresh_visible_devices()?;
-        }
-        Ok(())
-    }
-
-    fn process_history_feedback(&mut self) -> io::Result<()> {
-        while let Some(error) = self.history.as_ref().and_then(HistoryRecorder::poll_error) {
-            if let Some(error) = error {
-                self.report_history_error(error)?;
-            } else {
-                self.history_error = None;
-            }
         }
         Ok(())
     }
@@ -1084,12 +1059,9 @@ impl App {
             startup_reset_errors.push(error.to_string());
         }
         self.session.shutdown("during reset")?;
-        if let Some(history) = self.history.take() {
-            history.finish()?;
-        }
+        self.stop_history()?;
         drop(self.monitor_state.take());
         remove_reset_files(&configuration_file, &local_state_file)?;
-        self.history = Some(HistoryRecorder::start()?);
         self.diagnostic_log.clear();
 
         self.monitor_state = match DeviceState::open_local() {
@@ -1157,6 +1129,7 @@ impl App {
         self.tray.reset_status(&reset_status)?;
         self.tray.update_monitored_devices(&[])?;
 
+        self.start_history()?;
         self.session.restart(
             &self.active_config,
             &mut self.diagnostic_log,
@@ -1426,10 +1399,6 @@ impl App {
         let eta_window = Duration::from_secs(self.active_config.battery_eta_window_minutes * 60);
         let stale_after = self.stale_after();
         if self.session.observe(reading, monitored, eta_window) {
-            let newest_reading = self.session.pending_readings.last().cloned();
-            if let Some(newest_reading) = newest_reading {
-                self.record_history_sample(&newest_reading)?;
-            }
             update_tray_devices(
                 &mut self.tray,
                 &self.session.pending_readings,
@@ -1445,6 +1414,10 @@ impl App {
                 .pending_readings
                 .last_mut()
                 .ok_or_else(|| io::Error::other("pending battery reading disappeared"))?;
+            let history_warning = self
+                .history
+                .as_mut()
+                .and_then(|history| history.enqueue(reading));
             process_device_reading(
                 &mut self.notifications,
                 self.monitor_state.as_mut(),
@@ -1465,6 +1438,9 @@ impl App {
                     &mut self.file_logger,
                     self.started,
                 )?;
+            }
+            if let Some(message) = history_warning {
+                self.record_event(LogLevel::Warn, &message)?;
             }
         }
         update_monitored_device_menu(
@@ -1564,41 +1540,23 @@ impl App {
         }
     }
 
-    /// Records the freshest reading in the local battery history. A failure is
-    /// logged but never interrupts polling; identical errors are logged once.
-    fn record_history_sample(&mut self, reading: &DeviceReading) -> io::Result<()> {
-        let Some(history) = &self.history else {
-            return Ok(());
-        };
-        let recorded_at = match unix_now() {
-            Ok(recorded_at) => recorded_at,
-            Err(error) => {
-                return self.report_history_error(format!(
-                    "Could not timestamp battery history for {}: {error}",
-                    reading.label.display()
-                ));
-            }
-        };
-        let sample = HistorySample {
-            identity: reading.id.as_str().to_owned(),
-            name: reading.label.display(),
-            recorded_at,
-            percent: reading.battery.percentage.exact(),
-            charging: is_charging(reading.battery.state),
-            voltage_mv: reading.battery.voltage_mv,
-        };
-        if let Err(error) = history.record(sample) {
-            self.report_history_error(error.to_string())?;
+    fn start_history(&mut self) -> io::Result<()> {
+        match HistoryRecorder::start() {
+            Ok(recorder) => self.history = Some(recorder),
+            Err(error) => self.record_event(
+                LogLevel::Warn,
+                &format!("Could not start battery history recording: {error}"),
+            )?,
         }
         Ok(())
     }
 
-    fn report_history_error(&mut self, message: String) -> io::Result<()> {
-        if self.history_error.as_deref() == Some(message.as_str()) {
-            return Ok(());
+    fn stop_history(&mut self) -> io::Result<()> {
+        if let Some(recorder) = self.history.take() {
+            for message in recorder.shutdown()? {
+                self.record_event(LogLevel::Warn, &message)?;
+            }
         }
-        self.record_event(LogLevel::Warn, &message)?;
-        self.history_error = Some(message);
         Ok(())
     }
 

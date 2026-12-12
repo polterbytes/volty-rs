@@ -127,20 +127,23 @@ jobs:
               $assets += $packages[0].FullName
             }
           }
+          $version = [regex]::Escape($env:GITHUB_REF_NAME.Substring(1))
+          $changelog = Get-Content -LiteralPath CHANGELOG.md -Raw -Encoding utf8
+          $section = [regex]::Match($changelog, "(?ms)^## \[$version\][^\r\n]*\r?\n(?<notes>.*?)(?=^## |\z)")
+          $notes = $section.Groups['notes'].Value.Trim()
+          if (-not $notes) {
+            throw "CHANGELOG.md needs a nonempty section for $env:GITHUB_REF_NAME."
+          }
+          $notesFile = Join-Path $env:RUNNER_TEMP 'volty-release-notes.md'
+          Set-Content -LiteralPath $notesFile -Value $notes -Encoding utf8NoBOM
+
           $releaseJson = gh release view $env:GITHUB_REF_NAME --json isDraft,assets 2>$null
           if ($LASTEXITCODE -ne 0) {
+            $options = @()
             if ($env:TRAY_ONLY -eq 'true') {
-              $version = [regex]::Escape($env:GITHUB_REF_NAME.Substring(1))
-              $changelog = Get-Content -LiteralPath CHANGELOG.md -Raw
-              $section = [regex]::Match($changelog, "(?ms)^## \[$version\][^\r\n]*\r?\n(?<notes>.*?)(?=^## |\z)")
-              $notes = $section.Groups['notes'].Value.Trim()
-              if (-not $notes) {
-                throw "CHANGELOG.md needs a nonempty section for $env:GITHUB_REF_NAME."
-              }
-              $notes | gh release create $env:GITHUB_REF_NAME --draft --verify-tag --prerelease --latest=false --title "Volty $env:GITHUB_REF_NAME (Tray only)" --notes-file -
-            } else {
-              gh release create $env:GITHUB_REF_NAME --draft --verify-tag --generate-notes
+              $options = @('--prerelease', '--latest=false', '--title', "Volty $env:GITHUB_REF_NAME (Tray only)")
             }
+            gh release create $env:GITHUB_REF_NAME --draft --verify-tag --notes-file $notesFile @options
             if ($LASTEXITCODE -ne 0) {
               exit $LASTEXITCODE
             }
@@ -162,7 +165,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) {
             exit $LASTEXITCODE
           }
-          gh release edit $env:GITHUB_REF_NAME --draft=false
+          gh release edit $env:GITHUB_REF_NAME --notes-file $notesFile --draft=false
           if ($LASTEXITCODE -ne 0) {
             exit $LASTEXITCODE
           }
