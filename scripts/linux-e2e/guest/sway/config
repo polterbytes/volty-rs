@@ -1,0 +1,12 @@
+set $mod Mod4
+font pango:DejaVu Sans 10
+default_border pixel 1
+focus_follows_mouse no
+seat seat0 xcursor_theme Adwaita 16
+output * mode 1280x800
+exec_always --no-startup-id /home/volty/.local/bin/volty-session-env sway
+exec dbus-update-activation-environment --systemd WAYLAND_DISPLAY SWAYSOCK XDG_CURRENT_DESKTOP=sway
+exec waybar
+exec mako
+bindsym $mod+Return exec foot
+bindsym $mod+Shift+e exec swaymsg exit

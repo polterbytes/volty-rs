@@ -56,6 +56,75 @@ database, and live dashboard readings. Ubuntu packaging CI also installs, upgrad
 and removes the built package. For physical device tests, follow the
 [Linux capture procedure](hardware-capture.md#linux-snapshots).
 
+### Linux desktop E2E on a KVM host
+
+The host runner builds the Debian package from the current checkout unless
+`--deb PATH` is supplied. It boots disposable Ubuntu 24.04 guests for Sway or
+Xfce, provisions a cached base image, installs the package, and saves logs and
+screenshots under `artifacts/linux-e2e/`. It does not use or modify a separate
+VM directory. The cache defaults to `~/volty-linux-e2e`; set
+`VOLTY_E2E_CACHE` to move it. Set `VOLTY_E2E_IMAGE_DIR` to use an existing
+verified image directory. If `~/volty25-vm` already contains all four expected
+image and verification files, the runner detects and verifies it automatically.
+
+On Ubuntu, install the host tools and grant the account KVM access:
+
+```sh
+sudo apt-get install qemu-system-x86 qemu-utils cloud-image-utils openssh-client openssh-server gnupg coreutils iproute2 util-linux dpkg-dev curl
+sudo usermod -aG kvm "$USER"
+```
+
+Log in again after adding the KVM group. The runner uses KVM directly when
+`/dev/kvm` is accessible; otherwise it requires passwordless `sudo` to start
+QEMU. The host needs outbound access to Ubuntu package mirrors during guest
+provisioning. Provisioning can take a while on the first run.
+
+Fetch a current Noble cloud image and its signed checksum files, then import
+Canonical's cloud image key and check its full fingerprint. The pinned
+fingerprint is `D2EB44626FDDC30B513D5BB71A5D6C4C7DB87C81`.
+
+```sh
+image_dir="${VOLTY_E2E_IMAGE_DIR:-$HOME/volty-linux-e2e/images}"
+mkdir -p "$image_dir"
+cd "$image_dir"
+curl -fLO https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img
+curl -fLO https://cloud-images.ubuntu.com/noble/current/SHA256SUMS
+curl -fLO https://cloud-images.ubuntu.com/noble/current/SHA256SUMS.gpg
+gpg --keyserver hkps://keyserver.ubuntu.com --recv-keys D2EB44626FDDC30B513D5BB71A5D6C4C7DB87C81
+gpg --with-colons --fingerprint D2EB44626FDDC30B513D5BB71A5D6C4C7DB87C81 | awk -F: '$1 == "fpr" { print $10; exit }'
+gpg --export D2EB44626FDDC30B513D5BB71A5D6C4C7DB87C81 > verified-key.gpg
+```
+
+Confirm the printed fingerprint matches the pinned value, then run:
+
+```sh
+gpg --verify SHA256SUMS.gpg SHA256SUMS
+sha256sum --check --ignore-missing SHA256SUMS
+```
+
+The runner independently checks the pinned key fingerprint, manifest
+signature, and image checksum before using the image. Existing local directories
+with `noble-server-cloudimg-amd64.img`, `SHA256SUMS`, `SHA256SUMS.gpg`, and
+`verified-key.gpg` are supported through `VOLTY_E2E_IMAGE_DIR`.
+
+```sh
+scripts/linux-e2e.sh --desktop sway
+scripts/linux-e2e.sh --desktop xfce --deb /path/to/volty-tray.deb
+scripts/linux-e2e.sh --all --artifacts "$PWD/artifacts/linux-e2e"
+```
+
+The base cache fingerprint includes the verified OS image and provision
+scripts/configuration. Runtime test scripts and simulator source are refreshed
+on each run without forcing guest reprovisioning. Each run uses a temporary
+overlay and unique SSH key/known-hosts file; provisioning caches are published
+only after successful provisioning and disk validation. Boot and SSH waits
+have bounded timeouts. QEMU is stopped during teardown, and artifact retrieval
+is best-effort if the guest becomes unreachable. `VOLTY_E2E_SSH_TIMEOUT`,
+`VOLTY_E2E_BOOT_TIMEOUT`, and `VOLTY_E2E_COMMAND_TIMEOUT` tune the waits.
+The dashboard check opens it from the running tray, verifies rendered content,
+then clicks its in-app Close control and confirms the dashboard closes while
+the tray remains registered.
+
 ## Native UI preview
 
 Use `./scripts/ui-preview.ps1 About -Narrow -Theme Light` to preview the About section in Settings. The tray’s **About Volty** action and `volty dashboard --about` open the same section.

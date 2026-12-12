@@ -2,3 +2,4 @@
 /target
 /.vs
 /dist/
+/artifacts/linux-e2e/
