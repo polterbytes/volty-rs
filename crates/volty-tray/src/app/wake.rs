@@ -14,9 +14,10 @@ use windows_sys::Win32::{
     UI::{
         Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
         WindowsAndMessaging::{
-            MsgWaitForMultipleObjects, DBT_DEVNODES_CHANGED, PBT_APMRESUMEAUTOMATIC, QS_ALLINPUT,
-            PostQuitMessage, WM_DEVICECHANGE, WM_ENDSESSION, WM_NCDESTROY, WM_POWERBROADCAST,
-            WM_QUERYENDSESSION, WM_SETTINGCHANGE, WM_SYSCOLORCHANGE, WM_THEMECHANGED,
+            MsgWaitForMultipleObjects, PostQuitMessage, DBT_DEVNODES_CHANGED,
+            PBT_APMRESUMEAUTOMATIC, QS_ALLINPUT, WM_DEVICECHANGE, WM_ENDSESSION, WM_NCDESTROY,
+            WM_POWERBROADCAST, WM_QUERYENDSESSION, WM_SETTINGCHANGE, WM_SYSCOLORCHANGE,
+            WM_THEMECHANGED,
         },
     },
 };
@@ -50,6 +51,7 @@ pub(super) fn register_package_restart() -> io::Result<()> {
     if !crate::win32::has_package_identity() {
         return Ok(());
     }
+    // SAFETY: a null command line requests a restart without arguments.
     let status = unsafe {
         windows_sys::Win32::System::Recovery::RegisterApplicationRestart(std::ptr::null(), 0)
     };
@@ -75,8 +77,7 @@ unsafe extern "system" fn system_message(
     let event = match message {
         WM_QUERYENDSESSION => return 1,
         WM_ENDSESSION if wparam != 0 => {
-            // Restart Manager is replacing package files. Exit cleanly so the
-            // Store can commit the update, then honor our restart registration.
+            // SAFETY: this callback runs on the tray thread that consumes WM_QUIT.
             unsafe { PostQuitMessage(0) };
             0
         }
