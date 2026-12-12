@@ -312,10 +312,13 @@ struct Dashboard {
 impl Dashboard {
     fn standalone_preview(&self) -> bool {
         #[cfg(feature = "ui-preview")]
-        if self.controls.is_some() || self.fixture.as_ref().is_some_and(|f| f.typography) {
-            return true;
+        {
+            self.controls.is_some() || self.fixture.as_ref().is_some_and(|f| f.typography)
         }
-        false
+        #[cfg(not(feature = "ui-preview"))]
+        {
+            false
+        }
     }
 
     fn refresh(&mut self) {
