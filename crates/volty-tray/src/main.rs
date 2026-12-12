@@ -41,6 +41,9 @@ mod replay;
 mod report;
 #[cfg(any(windows, target_os = "linux"))]
 mod state;
+#[cfg(target_os = "linux")]
+#[path = "tray/linux.rs"]
+mod tray;
 #[cfg(windows)]
 mod tray;
 #[cfg(all(windows, feature = "self-update"))]

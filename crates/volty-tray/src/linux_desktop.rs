@@ -1,5 +1,6 @@
 use crate::dashboard::live::{LiveDevice, LiveLevel, LiveReading};
 use crate::notify::{charging, notification_sample, NotificationEngine, NotificationError};
+use crate::{config::AppConfig, state::TrayDisplaySettings, tray::Pixmap};
 use dbus::arg::PropMap;
 use dbus::arg::Variant;
 use dbus::blocking::{stdintf::org_freedesktop_dbus::RequestNameReply, Connection};
@@ -70,7 +71,7 @@ struct Tray {
     actions: Vec<Action>,
     live: Vec<LiveDevice>,
     devices: Vec<String>,
-    icon: &'static str,
+    icon: Vec<Pixmap>,
     revision: u32,
 }
 
@@ -146,10 +147,17 @@ pub(crate) fn read_live() -> Option<Vec<LiveDevice>> {
     serde_json::from_str(&json).ok()
 }
 
+pub(crate) fn notify_preferences() {
+    // The dashboard also works when the tray is not running.
+    if let Ok(session) = Connection::new_session() {
+        let proxy = session.with_proxy(SERVICE, ITEM_PATH, Duration::from_secs(2));
+        let _ = proxy.method_call::<(), _, _, _>(SERVICE, "ReloadPreferences", ());
+    }
+}
+
 fn export_tray(session: &Connection, tray: Arc<Mutex<Tray>>) {
     type State = Arc<Mutex<Tray>>;
     type Event = (i32, String, Variant<Box<dyn dbus::arg::RefArg>>, u32);
-    type Pixmap = (i32, i32, Vec<u8>);
     let mut server = Crossroads::new();
     let item = server.register(ITEM, |interface| {
         interface
@@ -180,10 +188,10 @@ fn export_tray(session: &Connection, tray: Arc<Mutex<Tray>>) {
             .get(|_, _: &mut State| Ok(dbus::Path::from(MENU_PATH)));
         interface
             .property("IconName")
-            .get(|_, tray: &mut State| Ok(tray.lock().unwrap().icon.to_owned()));
+            .get(|_, _: &mut State| Ok(String::new()));
         interface
             .property("IconPixmap")
-            .get(|_, _: &mut State| Ok(Vec::<Pixmap>::new()));
+            .get(|_, tray: &mut State| Ok(tray.lock().unwrap().icon.clone()));
         for name in [
             "IconThemePath",
             "OverlayIconName",
@@ -334,7 +342,13 @@ fn export_tray(session: &Connection, tray: Arc<Mutex<Tray>>) {
             |_, _: &mut State, _: (Vec<i32>,)| Ok((Vec::<i32>::new(), Vec::<i32>::new())),
         );
     });
-    server.insert(ITEM_PATH, &[item], tray.clone());
+    let preferences = server.register(SERVICE, |interface| {
+        interface.method("ReloadPreferences", (), (), |_, tray: &mut State, ()| {
+            tray.lock().unwrap().actions.push(Action::Refresh);
+            Ok(())
+        });
+    });
+    server.insert(ITEM_PATH, &[item, preferences], tray.clone());
     server.insert(MENU_PATH, &[menu], tray);
     session.start_receive(
         MatchRule::new_method_call(),
@@ -382,7 +396,12 @@ pub(crate) fn run() -> Result<(), Box<dyn Error>> {
         actions: Vec::new(),
         live: Vec::new(),
         devices: vec!["Checking batteries…".into()],
-        icon: "battery-missing",
+        icon: crate::tray::pixmaps(
+            None,
+            false,
+            &AppConfig::default(),
+            &TrayDisplaySettings::default(),
+        )?,
         revision: 0,
     }));
     export_tray(&session, tray.clone());
@@ -425,12 +444,18 @@ pub(crate) fn run() -> Result<(), Box<dyn Error>> {
             eprintln!("Volty: could not connect to the desktop notification bus: {err}");
         }
         while requests.recv().is_ok() {
-            refresh(&mut monitor, notifications.as_ref().ok(), &mut devices);
+            let config = AppConfig::load().unwrap_or_default();
+            let display = refresh(
+                &mut monitor,
+                notifications.as_ref().ok(),
+                &mut devices,
+                &config,
+            );
             let mut summaries = devices.values().map(Device::summary).collect::<Vec<_>>();
             if summaries.is_empty() {
                 summaries.push("No batteries detected".into());
             }
-            let icon = battery_icon(devices.values());
+            let icon = battery_icon(devices.values(), &config, &display).map_err(|e| e.to_string());
             let live = devices
                 .values()
                 .map(|device| {
@@ -479,9 +504,13 @@ pub(crate) fn run() -> Result<(), Box<dyn Error>> {
                     );
                     emit(&session, ITEM_PATH, ITEM, "NewToolTip", ());
                 }
-                if state.icon != icon {
-                    state.icon = icon;
-                    emit(&session, ITEM_PATH, ITEM, "NewIcon", ());
+                match icon {
+                    Ok(icon) if state.icon != icon => {
+                        state.icon = icon;
+                        emit(&session, ITEM_PATH, ITEM, "NewIcon", ());
+                    }
+                    Err(error) => eprintln!("Volty: could not render tray icon: {error}"),
+                    _ => {}
                 }
                 dashboards.retain_mut(|child| matches!(child.try_wait(), Ok(None)));
             }
@@ -522,7 +551,8 @@ fn refresh(
     monitor: &mut crate::linux::Monitor,
     session: Option<&Connection>,
     devices: &mut BTreeMap<DeviceId, Device>,
-) {
+    config: &AppConfig,
+) -> TrayDisplaySettings {
     let result = monitor.poll();
     let now = Instant::now();
     devices.retain(|_, device| {
@@ -533,7 +563,7 @@ fn refresh(
         Ok(result) => result,
         Err(err) => {
             eprintln!("Volty: battery poll failed: {err}");
-            return;
+            return TrayDisplaySettings::default();
         }
     };
     for warning in warnings {
@@ -543,7 +573,7 @@ fn refresh(
         Ok(state) => state,
         Err(error) => {
             eprintln!("Volty: could not read device preferences: {error}");
-            return;
+            return TrayDisplaySettings::default();
         }
     };
     match state.monitored_devices() {
@@ -553,13 +583,12 @@ fn refresh(
         }
         Err(error) => {
             eprintln!("Volty: could not read monitoring preferences: {error}");
-            return;
+            return TrayDisplaySettings::default();
         }
     }
     if let Err(err) = crate::history::record_readings(&readings, &state) {
         eprintln!("Volty: could not record battery history: {err}");
     }
-    let config = crate::config::AppConfig::load().unwrap_or_default();
     for reading in readings {
         let device = devices.entry(reading.id.clone()).or_insert_with(|| Device {
             reading: reading.clone(),
@@ -570,7 +599,7 @@ fn refresh(
         device.reading = reading;
         device.last_seen = now;
         device.stale = false;
-        if let Err(error) = device.notifications.set_config(&config) {
+        if let Err(error) = device.notifications.set_config(config) {
             eprintln!("Volty: {error}");
             continue;
         }
@@ -578,6 +607,7 @@ fn refresh(
             notify(session, device, now);
         }
     }
+    state.tray_display().unwrap_or_default()
 }
 
 fn notify(session: &Connection, device: &mut Device, now: Instant) {
@@ -628,29 +658,43 @@ pub(crate) fn dispatch_notification(
         .map_err(|err| NotificationError::new(err.to_string()))
 }
 
-fn battery_icon<'a>(devices: impl Iterator<Item = &'a Device>) -> &'static str {
-    let Some(device) = devices.filter(|device| !device.stale).min_by_key(|device| {
-        let status = &device.reading.battery;
-        status.percentage.value().unwrap_or(match status.level {
-            BatteryLevel::Critical => 5,
-            BatteryLevel::Low => 20,
-            BatteryLevel::Good => 50,
-            BatteryLevel::Full => 100,
-            BatteryLevel::Unknown => 101,
+fn battery_icon<'a>(
+    devices: impl Iterator<Item = &'a Device>,
+    config: &AppConfig,
+    display: &TrayDisplaySettings,
+) -> Result<Vec<Pixmap>, Box<dyn Error>> {
+    let selected = devices
+        .filter(|device| !device.stale)
+        .map(|device| {
+            let battery = &device.reading.battery;
+            let level = battery.percentage.value();
+            let priority = level.unwrap_or(match battery.level {
+                BatteryLevel::Critical => 5,
+                BatteryLevel::Low => 20,
+                BatteryLevel::Good => 50,
+                BatteryLevel::Full => 100,
+                BatteryLevel::Unknown => 101,
+            });
+            let pinned = display.pinned_device.as_deref() == Some(device.reading.id.as_str());
+            ((!pinned, priority), level, charging(battery.state))
         })
-    }) else {
-        return "battery-missing";
+        .min_by_key(|&(priority, _, _)| priority);
+    let Some(((_, priority), level, charging)) = selected else {
+        return Ok(crate::tray::pixmaps(None, false, config, display)?);
     };
-    let status = &device.reading.battery;
-    if charging(status.state) {
-        return "battery-good-charging";
+    // A coarse battery level can drive the fill but must never become a numeric reading.
+    if level.is_none() && priority <= 100 {
+        let config = AppConfig {
+            tray_icon_style: Some(crate::state::TrayIconStyle::Battery),
+            show_percentage_in_battery_icon: false,
+            ..config.clone()
+        };
+        return Ok(crate::tray::pixmaps(
+            Some(priority),
+            charging,
+            &config,
+            display,
+        )?);
     }
-    match (status.percentage.value(), status.level) {
-        (Some(0..=5), _) | (None, BatteryLevel::Critical) => "battery-empty",
-        (Some(6..=20), _) | (None, BatteryLevel::Low) => "battery-caution",
-        (Some(21..=40), _) => "battery-low",
-        (Some(41..=89), _) | (None, BatteryLevel::Good) => "battery-good",
-        (Some(_), _) | (None, BatteryLevel::Full) => "battery-full",
-        (None, BatteryLevel::Unknown) => "battery-missing",
-    }
+    Ok(crate::tray::pixmaps(level, charging, config, display)?)
 }

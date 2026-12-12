@@ -73,7 +73,6 @@ pub struct BatteryColorMap {
 }
 
 impl BatteryColorMap {
-    #[cfg(any(windows, test))]
     pub fn color_for(self, percentage: u8) -> [u8; 3] {
         let percentage = percentage.min(100);
         if percentage <= self.red_max_percent {
@@ -96,7 +95,6 @@ impl BatteryColorMap {
     }
 }
 
-#[cfg(any(windows, test))]
 fn interpolate_color(start: [u8; 3], end: [u8; 3], position: u16, span: u16) -> [u8; 3] {
     let channel = |from: u8, to: u8| {
         let from = u16::from(from);

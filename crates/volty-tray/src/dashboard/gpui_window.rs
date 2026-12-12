@@ -151,6 +151,8 @@ pub(super) fn open(
         let bounds = Bounds::centered(None, size(px(width as f32), px(height as f32)), cx);
         let opened = cx.open_window(
             WindowOptions {
+                #[cfg(target_os = "linux")]
+                app_id: Some("volty".into()),
                 titlebar: Some(TitlebarOptions {
                     appears_transparent: true,
                     title: Some(title.into()),
@@ -161,6 +163,8 @@ pub(super) fn open(
                 ..Default::default()
             },
             move |window, cx| {
+                #[cfg(target_os = "linux")]
+                window.set_window_title(title);
                 let view = cx.new(|cx: &mut Context<Dashboard>| {
                     // Start Tab navigation inside the GPUI component root.
                     let focus = cx.focus_handle();

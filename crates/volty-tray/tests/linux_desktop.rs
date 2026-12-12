@@ -167,8 +167,12 @@ fn private_bus_reading_reaches_status_history_and_dashboard() {
     let client = dbus::blocking::Connection::new_address(address).unwrap();
     use dbus::blocking::stdintf::org_freedesktop_dbus::Properties;
     let item = client.with_proxy(&name, "/StatusNotifierItem", Duration::from_secs(3));
-    let icon: String = item.get("org.kde.StatusNotifierItem", "IconName").unwrap();
-    assert_eq!(icon, "battery-good");
+    let pixmaps = || {
+        item.get::<Vec<(i32, i32, Vec<u8>)>>("org.kde.StatusNotifierItem", "IconPixmap")
+            .unwrap()
+    };
+    let initial = pixmaps();
+    assert!(!initial.is_empty());
     let menu: dbus::Path<'static> = item.get("org.kde.StatusNotifierItem", "Menu").unwrap();
     let menu = client.with_proxy(&name, menu, Duration::from_secs(3));
     use dbus::arg::{PropMap, RefArg, Variant};
@@ -203,14 +207,33 @@ fn private_bus_reading_reaches_status_history_and_dashboard() {
         assert!(Instant::now() < deadline, "Refresh did not update the menu");
         thread::sleep(Duration::from_millis(50));
     }
-    let icon: String = item.get("org.kde.StatusNotifierItem", "IconName").unwrap();
-    assert_eq!(icon, "battery-caution");
+    assert_ne!(
+        initial,
+        pixmaps(),
+        "battery icon did not change after refresh"
+    );
     let live: String = item
         .get("org.kde.StatusNotifierItem", "VoltyLiveDevices")
         .unwrap();
     let live: serde_json::Value = serde_json::from_str(&live).unwrap();
     assert_eq!(live[0]["name"], "Integration headset");
     assert_eq!(live[0]["reading"]["level"]["Exact"], 9);
+    let battery = pixmaps();
+    std::fs::write(
+        dir.path().join("config/volty/config.toml"),
+        "tray_icon_style = \"percentage\"\n",
+    )
+    .unwrap();
+    item.method_call::<(), _, _, _>("io.github.volty.Volty", "ReloadPreferences", ())
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while pixmaps() == battery {
+        assert!(
+            Instant::now() < deadline,
+            "tray did not apply percentage style"
+        );
+        thread::sleep(Duration::from_millis(50));
+    }
     menu.method_call::<(), _, _, _>(
         "com.canonical.dbusmenu",
         "Event",

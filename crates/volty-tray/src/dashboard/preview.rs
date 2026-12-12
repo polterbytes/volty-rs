@@ -97,10 +97,7 @@ impl Options {
                 "--settings-section" => {
                     options.settings_section = Some(match args.next() {
                         Some("appearance") => SettingsPreview::Appearance,
-                        Some("battery-colors") if cfg!(windows) => SettingsPreview::BatteryColors,
-                        Some("battery-colors") => {
-                            return Err(invalid("Tray color previews require Windows"))
-                        }
+                        Some("battery-colors") => SettingsPreview::BatteryColors,
                         Some("startup") => SettingsPreview::Startup,
                         _ => return Err(invalid("Invalid settings section")),
                     });
@@ -146,7 +143,7 @@ pub(crate) fn run(args: &[String]) -> Result<(), Box<dyn Error>> {
     }
     let options = Options::parse(args)?;
     #[cfg(target_os = "linux")]
-    crate::linux::select_display()?;
+    crate::linux::require_display()?;
     let profile = Profile::create()?;
     let sparse = options.history_state == Some(HistoryPreview::SparseMouse);
     let live = seed(

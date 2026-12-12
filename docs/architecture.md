@@ -79,8 +79,9 @@ provides the dashboard, Settings, and About in one window on Windows and Linux.
 On Linux, the dashboard reads the tray's `VoltyLiveDevices` property on the
 session bus every five seconds. The tray applies monitoring, recording, and
 alert preferences on its next poll. Autostart uses the user's XDG configuration
-directory. GPUI uses Wayland when the compositor supports `xdg_wm_base` v2
-and X11 when the required Wayland interfaces are unavailable.
+directory. GPUI selects Wayland or X11 from the desktop session. The tray
+publishes 16 and 32 pixel ARGB images over StatusNotifierItem so it also
+works on panels without battery icons in their icon theme.
 
 ## Reactive desktop state on Windows
 

@@ -1,8 +1,8 @@
 use std::{io, sync::Arc};
 
 use gpui::{
-    div, point, prelude::*, px, Context, Div, Entity, Pixels, PromptLevel, ScrollHandle,
-    Subscription, Window,
+    div, img, point, prelude::*, px, rgb, Context, Div, Entity, Pixels, PromptLevel, RenderImage,
+    ScrollHandle, Subscription, Window,
 };
 use gpui_component::{
     button::{Button, ButtonVariants},
@@ -10,20 +10,16 @@ use gpui_component::{
     scroll::{Scrollbar, ScrollbarShow},
 };
 
-use crate::config::AppTheme;
-#[cfg(windows)]
 use crate::{
-    config::BatteryColorMap,
+    config::{AppTheme, BatteryColorMap},
     state::{TrayIconStyle, TrayIconTheme},
 };
-#[cfg(windows)]
-use gpui::{img, rgb, RenderImage};
 
 use super::controls::{button_style, toggle};
 use super::{
     button, caption, heading, section, segment, segmented, snap_stroke_width,
     tokens::{ACCENT_WIDTH, BORDER_WIDTH, CONTROL_RADIUS, SECTION_GAP},
-    Colors, Dashboard, DashboardBackend, Heading, Page,
+    typography, Colors, Dashboard, DashboardBackend, Heading, Page,
 };
 use crate::dashboard::{
     management::SettingsData,
@@ -39,7 +35,7 @@ enum Destination {
 
 const SETTINGS_SECTIONS: [&str; 5] = [
     "Battery alerts",
-    "Appearance",
+    "Appearance & tray",
     "Battery colors",
     "Startup",
     "About",
@@ -61,16 +57,13 @@ pub(super) struct State {
     #[cfg(feature = "ui-preview")]
     invalid_fixture: bool,
     after_save: Option<Destination>,
-    #[cfg(windows)]
     icon_preview: Option<(IconKey, [Option<Arc<RenderImage>>; 2])>,
-    #[cfg(windows)]
     icon_level: u8,
     scroll: ScrollHandle,
     category: usize,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-#[cfg(windows)]
 struct IconKey {
     colors: BatteryColorMap,
     level: u8,
@@ -113,9 +106,7 @@ impl State {
             #[cfg(feature = "ui-preview")]
             invalid_fixture: false,
             after_save: None,
-            #[cfg(windows)]
             icon_preview: None,
-            #[cfg(windows)]
             icon_level: 52,
             scroll: ScrollHandle::new(),
             category: 0,
@@ -215,7 +206,6 @@ impl State {
         self.edit(cx) != self.original
     }
 
-    #[cfg(windows)]
     fn icons(&mut self, edit: &Draft, window: &mut Window) -> [Option<Arc<RenderImage>>; 2] {
         let prefs = &edit.preferences;
         let Ok(colors) = edit.colors() else {
@@ -239,7 +229,7 @@ impl State {
             }
         }
         let images = [TrayIconTheme::Dark, TrayIconTheme::Light].map(|sample| {
-            let theme = if key.theme == TrayIconTheme::System {
+            let theme = if cfg!(windows) && key.theme == TrayIconTheme::System {
                 sample
             } else {
                 key.theme
@@ -430,7 +420,7 @@ impl Dashboard {
                 .flex_col()
                 .child(self.settings_body(p, about, rule_width, cx));
         }
-        let Some(_edit) = self.settings.edit(cx) else {
+        let Some(edit) = self.settings.edit(cx) else {
             return div()
                 .size_full()
                 .flex()
@@ -449,9 +439,7 @@ impl Dashboard {
                     cx,
                 ));
         };
-        #[cfg(windows)]
-        let icons = self.settings.icons(&_edit, window);
-        #[cfg(windows)]
+        let icons = self.settings.icons(&edit, window);
         let sample_level = self.settings.icon_level;
         let draft = self.settings.draft.as_ref().unwrap();
         let inputs = self.settings.inputs.as_ref().unwrap();
@@ -506,7 +494,7 @@ impl Dashboard {
             ));
         let appearance = section()
             .gap_4()
-            .child(heading("Appearance", Heading::Section))
+            .child(heading("Appearance & tray", Heading::Section))
             .child(options(
                 "App theme",
                 model.app_theme.as_str(),
@@ -519,9 +507,7 @@ impl Dashboard {
                 enabled,
                 cx,
                 |d, value| d.preferences.app_theme = value.into(),
-            ));
-        #[cfg(windows)]
-        let appearance = appearance
+            ))
             .child(options(
                 "Icon contents",
                 model.tray_icon_style.as_str(),
@@ -535,7 +521,14 @@ impl Dashboard {
                 "Tray icon theme",
                 model.tray_icon_theme.as_str(),
                 &[
-                    ("system", "Match system"),
+                    (
+                        "system",
+                        if cfg!(windows) {
+                            "Match system"
+                        } else {
+                            "Auto contrast"
+                        },
+                    ),
                     ("light", "Light"),
                     ("dark", "Dark"),
                 ],
@@ -617,11 +610,10 @@ impl Dashboard {
                 ),
             )
             .child(row("Live tray preview", p).child(tray_preview(icons.clone())));
-        #[cfg(windows)]
         let colors = section()
             .gap_4()
             .child(heading("Battery color map", Heading::Section))
-            .when_some(_edit.colors().ok(), |panel, map| {
+            .when_some(edit.colors().ok(), |panel, map| {
                 panel
                     .child(
                         div()
@@ -721,10 +713,7 @@ impl Dashboard {
                 view.child(div().text_color(p.danger).child(error.clone()))
             });
         let category = self.settings.category;
-        #[cfg(windows)]
         let sections = [notifications, appearance, colors, startup];
-        #[cfg(target_os = "linux")]
-        let sections = [notifications, appearance, div(), startup];
         let section = div()
             .flex()
             .flex_col()
@@ -805,7 +794,6 @@ impl Dashboard {
                 SETTINGS_SECTIONS
                     .into_iter()
                     .enumerate()
-                    .filter(|(index, _)| cfg!(windows) || *index != 2)
                     .map(|(index, title)| {
                         let active = category == index;
                         let fill = if active { p.selected() } else { p.canvas };
@@ -861,7 +849,6 @@ impl Dashboard {
     }
 }
 
-#[cfg(windows)]
 fn tray_preview(icons: [Option<Arc<RenderImage>>; 2]) -> Div {
     div().flex().flex_wrap().gap_2().children(
         icons
@@ -881,7 +868,7 @@ fn tray_preview(icons: [Option<Arc<RenderImage>>; 2]) -> Div {
                         .h(px(30.))
                         .bg(rgb(background))
                         .text_color(rgb(text))
-                        .text_size(super::typography::SMALL)
+                        .text_size(typography::SMALL)
                         .child(label)
                         .child(img(icon).size(px(21.)))
                 })

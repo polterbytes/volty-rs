@@ -1,6 +1,3 @@
-#[cfg(target_os = "linux")]
-use crate::linux as tray;
-#[cfg(windows)]
 use crate::tray;
 use std::{
     collections::BTreeMap,
@@ -71,6 +68,8 @@ impl DashboardBackend {
 
     pub(super) fn notify_preferences(&self) {
         if !self.is_preview() {
+            #[cfg(target_os = "linux")]
+            crate::linux_desktop::notify_preferences();
             #[cfg(windows)]
             crate::app::notify_preferences();
             #[cfg(windows)]
@@ -365,6 +364,8 @@ impl DashboardBackend {
             }
         };
         if self.is_local() {
+            #[cfg(target_os = "linux")]
+            crate::linux_desktop::notify_preferences();
             #[cfg(windows)]
             crate::app::notify_preferences();
             #[cfg(windows)]
@@ -410,6 +411,8 @@ impl DashboardBackend {
         self.device_state()?
             .set_device_monitored(identity, enabled)?;
         if self.is_local() {
+            #[cfg(target_os = "linux")]
+            crate::linux_desktop::notify_preferences();
             #[cfg(windows)]
             crate::app::notify_preferences();
             #[cfg(windows)]

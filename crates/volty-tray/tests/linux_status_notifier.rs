@@ -489,18 +489,20 @@ fn verify_tray(mut mouse: Mouse) {
             }
         }
         let item = item_proxy(&client, &address);
-        let has_icon_name = prop_cast::<String>(&properties, "IconName")
-            .is_some_and(|value| !value.trim().is_empty());
-        if !has_icon_name
-            && !item
-                .get::<Vec<Pixmap>>(ITEM, "IconPixmap")?
-                .iter()
-                .any(|(width, height, bytes)| *width > 0 && *height > 0 && !bytes.is_empty())
-        {
-            return Err(
-                format!("{address} has neither an icon name nor a non-empty icon pixmap").into(),
-            );
-        }
+        let pixmaps = || -> TestResult<Vec<Pixmap>> {
+            let icons = item.get::<Vec<Pixmap>>(ITEM, "IconPixmap")?;
+            for size in [16, 32] {
+                if !icons.iter().any(|(width, height, bytes)| {
+                    *width == size
+                        && *height == size
+                        && bytes.len() == (size * size * 4) as usize
+                        && bytes.as_chunks::<4>().0.iter().any(|pixel| pixel[0] == 255)
+                }) {
+                    return Err(format!("missing or invalid {size}px ARGB tray icon").into());
+                }
+            }
+            Ok(icons)
+        };
 
         let menu_path: dbus::Path<'static> = item.get(ITEM, "Menu")?;
         let menu = client.with_proxy(item.destination.clone(), menu_path, CALL_TIMEOUT);
@@ -510,29 +512,24 @@ fn verify_tray(mut mouse: Mouse) {
             return Err(format!("{address} has no D-Bus menu items").into());
         }
         let model = mouse.model().to_owned();
-        let mut wait_for_mouse = |percent, expected_icon| {
+        let mut wait_for_mouse = |percent| {
             let label = format!("{model}: {percent}%");
-            wait_for(
-                &format!("menu label {label:?} and tray icon {expected_icon:?}"),
-                || {
-                    let (entries,): (Vec<(i32, PropMap)>,) = menu.method_call(
-                        MENU,
-                        "GetGroupProperties",
-                        (Vec::<i32>::new(), vec!["label"]),
-                    )?;
-                    let labels: BTreeMap<String, i32> = entries
-                        .iter()
-                        .filter_map(|(id, properties)| {
-                            prop_cast::<String>(properties, "label")
-                                .map(|label| (label.clone(), *id))
-                        })
-                        .collect();
-                    let icon: String = item.get(ITEM, "IconName")?;
-                    let matches = labels.contains_key(&label) && icon == expected_icon;
-                    last_battery_view = Some(format!("icon={icon:?}, labels={labels:?}"));
-                    Ok(matches.then_some(labels))
-                },
-            )
+            wait_for(&format!("menu label {label:?}"), || {
+                let (entries,): (Vec<(i32, PropMap)>,) = menu.method_call(
+                    MENU,
+                    "GetGroupProperties",
+                    (Vec::<i32>::new(), vec!["label"]),
+                )?;
+                let labels: BTreeMap<String, i32> = entries
+                    .iter()
+                    .filter_map(|(id, properties)| {
+                        prop_cast::<String>(properties, "label").map(|label| (label.clone(), *id))
+                    })
+                    .collect();
+                let matches = labels.contains_key(&label);
+                last_battery_view = Some(format!("labels={labels:?}"));
+                Ok(matches.then_some(labels))
+            })
         };
         let click = |labels: &BTreeMap<String, i32>, label: &str| -> TestResult<()> {
             let id = labels
@@ -546,10 +543,14 @@ fn verify_tray(mut mouse: Mouse) {
             Ok(())
         };
 
-        let labels = wait_for_mouse(63, "battery-good")?;
+        let labels = wait_for_mouse(63)?;
+        let initial = pixmaps()?;
         mouse.set_percentage(35)?;
         click(&labels, "Refresh now")?;
-        let labels = wait_for_mouse(35, "battery-low")?;
+        let labels = wait_for_mouse(35)?;
+        if pixmaps()? == initial {
+            return Err("tray pixmaps did not reflect the changed battery level".into());
+        }
         click(&labels, "Quit")?;
         let status = wait_for("volty tray to quit via its D-Bus menu", || {
             Ok(tray.0.try_wait()?)

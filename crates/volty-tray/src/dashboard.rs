@@ -71,7 +71,7 @@ pub(crate) fn open_local_window(page: Page) -> Result<(), Box<dyn Error>> {
 
 fn open_window(page: Page, days: u32, database: Option<PathBuf>) -> Result<(), Box<dyn Error>> {
     #[cfg(target_os = "linux")]
-    crate::linux::select_display()?;
+    crate::linux::require_display()?;
     let local = database.is_none();
     let launch = || {
         let path = database.map_or_else(HistoryStore::local_path, Ok)?;

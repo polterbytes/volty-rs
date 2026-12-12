@@ -6759,7 +6759,6 @@ dependencies = [
  "volty-bluetooth",
  "volty-capture",
  "volty-hid",
- "wayland-client",
  "windows-sys 0.61.2",
  "winreg",
  "winresource",

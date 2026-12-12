@@ -55,8 +55,12 @@ sha256sum --check Volty-vX.Y.Z-linux-amd64.deb.sha256 &&
 
 Open **Volty** from the applications menu or run `volty tray` as your desktop
 user. The tray icon requires a desktop session with StatusNotifierItem
-support, such as GNOME with the AppIndicator extension enabled. If a
-supported USB HID device was already plugged in, run
+support, such as Waybar with the tray module, Xfce with the Status Tray
+plugin, or GNOME with the AppIndicator extension enabled. Click the icon
+to open the dashboard. Use Settings to select a device, percentage display,
+and battery colors.
+
+If a supported USB HID device was already plugged in, run
 `sudo udevadm control --reload-rules` and reconnect the device so udev can
 apply the packaged access rule.
 
