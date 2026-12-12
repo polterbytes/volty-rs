@@ -69,6 +69,19 @@ pub(super) enum SettingsPreview {
     Startup,
 }
 
+// GPUI centers on the full display. Leave room on both sides for the Windows taskbar.
+fn default_height(display_height: u32) -> u32 {
+    display_height.saturating_sub(112).clamp(460, 800)
+}
+
+#[test]
+fn full_hd_height_respects_windows_scaling() {
+    assert_eq!(default_height(1080), 800);
+    assert_eq!(default_height(864), 752);
+    assert_eq!(default_height(720), 608);
+    assert_eq!(default_height(540), 460);
+}
+
 pub(super) fn open(
     backend: DashboardBackend,
     days: u32,
@@ -90,15 +103,15 @@ pub(super) fn open(
     let backend = Arc::new(backend);
     let worker = Worker::start(wake.clone(), Arc::clone(&backend))?;
     let settings = settings::State::new(wake, Arc::clone(&backend))?;
-    let (dimensions, title) = ([1240, 960], WINDOW_TITLE);
+    let (dimensions, title) = (None::<[u32; 2]>, WINDOW_TITLE);
     #[cfg(feature = "ui-preview")]
     let (dimensions, title) = preview.as_ref().map_or((dimensions, title), |preview| {
-        let size = preview.size.unwrap_or(if preview.controls {
-            [1000, 760]
+        let size = preview.size.or(if preview.controls {
+            Some([1000, 760])
         } else if preview.typography {
-            [900, 835]
+            Some([900, 835])
         } else {
-            dimensions
+            None
         });
         (size, "Volty UI Preview (Loading)")
     });
@@ -111,7 +124,7 @@ pub(super) fn open(
         pixel.0.swap(0, 2);
     }
     let brand = Arc::new(RenderImage::new(vec![image::Frame::new(brand)]));
-    let [width, height] = dimensions;
+
     let open_result = Rc::new(RefCell::new(None));
     let result = Rc::clone(&open_result);
     let app = Application::new().with_assets(controls::ControlIcons);
@@ -130,6 +143,11 @@ pub(super) fn open(
             cx.quit();
             return;
         }
+        let [width, height] = dimensions.unwrap_or_else(|| {
+            let display = cx.primary_display().map(|d| d.bounds().size);
+            let height = display.map(|s| f32::from(s.height) as u32).unwrap_or(1080);
+            [1240, default_height(height)]
+        });
         let bounds = Bounds::centered(None, size(px(width as f32), px(height as f32)), cx);
         let opened = cx.open_window(
             WindowOptions {

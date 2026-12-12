@@ -68,7 +68,7 @@ pixels. It sets the dashboard client area or the Settings outer window.
 `-Narrow` selects 700 × 560.
 
 `-ScreenshotSet` builds once and captures the main dashboard pages and their
-important states at Volty's default window size (1240 × 960 logical pixels).
+important states at Volty's default window size (1240 × 800 logical pixels, shorter on scaled displays).
 The set includes both states of the hover inspector and Readings table, the
 expanded chart, empty history, the cleanup confirmation, all four Settings
 sections, invalid Settings, and About. Captures use the client area at the
