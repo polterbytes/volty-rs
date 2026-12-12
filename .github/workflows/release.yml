@@ -22,7 +22,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Install packaging dependencies
-        run: sudo apt-get update && sudo apt-get install -y desktop-file-utils dpkg-dev jq libdbus-1-dev libudev-dev pkg-config
+        run: sudo apt-get update && sudo apt-get install -y desktop-file-utils dpkg-dev jq libdbus-1-dev libudev-dev libxkbcommon-x11-dev libwayland-dev libfontconfig-dev libvulkan-dev pkg-config
       - name: Build package
         run: bash scripts/build-deb.sh dist "$GITHUB_REF_NAME"
       - name: Smoke test package
@@ -37,6 +37,8 @@ jobs:
     name: Build Windows standalone, Store, and WinGet packages
     if: ${{ !contains(github.ref_name, '-linux-rc.') }}
     runs-on: windows-latest
+    env:
+      TRAY_ONLY: ${{ contains(github.ref_name, '-tray-only.') }}
     steps:
       - name: Check out source
         uses: actions/checkout@v7
@@ -78,14 +80,30 @@ jobs:
       - name: Test workspace
         run: cargo test --workspace --all-features --locked
 
+      - name: Lint tray-only configuration
+        if: env.TRAY_ONLY == 'true'
+        run: cargo clippy -p volty-tray --all-targets --locked --no-default-features --features bluetooth -- -D warnings
+
+      - name: Test tray-only configuration
+        if: env.TRAY_ONLY == 'true'
+        run: cargo test -p volty-tray --locked --no-default-features --features bluetooth
+
       - name: Build release executable
-        run: cargo build --locked --release --target x86_64-pc-windows-msvc --package volty-tray
+        shell: pwsh
+        run: |
+          $features = @()
+          if ($env:TRAY_ONLY -eq 'true') {
+            $features = @('--no-default-features', '--features', 'bluetooth')
+          }
+          cargo build --locked --release --target x86_64-pc-windows-msvc --package volty-tray @features
 
       - name: Build Microsoft Store package without self-updates
+        if: env.TRAY_ONLY != 'true'
         shell: pwsh
         run: ./scripts/build-msix.ps1 -OutputDirectory "dist/msix/$env:GITHUB_REF_NAME"
 
       - name: Build portable WinGet package and manifests
+        if: env.TRAY_ONLY != 'true'
         shell: pwsh
         env:
           RELEASE_REPOSITORY: ${{ github.repository }}
@@ -142,6 +160,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          TRAY_ONLY: ${{ contains(github.ref_name, '-tray-only.') }}
           LINUX_CANDIDATE: ${{ contains(github.ref_name, '-linux-rc.') }}
         run: |
           $linuxCandidate = $env:LINUX_CANDIDATE -eq 'true'
@@ -152,13 +171,17 @@ jobs:
           )
           if (-not $linuxCandidate) {
             $assetName = "Volty-$env:GITHUB_REF_NAME-x86_64-pc-windows-msvc.exe"
-            $storeDist = Join-Path $dist "msix/$env:GITHUB_REF_NAME"
             $assets += @(
               (Join-Path $dist $assetName)
               (Join-Path $dist "${assetName}.sha256")
+            )
+          }
+          if (-not $linuxCandidate -and $env:TRAY_ONLY -ne 'true') {
+            $assets += @(
               (Join-Path $dist "Volty-$env:GITHUB_REF_NAME-winget-x64.zip")
               (Join-Path $dist "Volty-$env:GITHUB_REF_NAME-winget-manifests.zip")
             )
+            $storeDist = Join-Path $dist "msix/$env:GITHUB_REF_NAME"
             foreach ($extension in @("msixupload", "msixbundle")) {
               $packages = @(Get-ChildItem -LiteralPath $storeDist -Filter "Volty_*_x64.$extension" -File)
               if ($packages.Count -ne 1) {
@@ -172,23 +195,26 @@ jobs:
               throw "Missing release asset: $asset"
             }
           }
+          $version = [regex]::Escape($env:GITHUB_REF_NAME.Substring(1))
+          $changelog = Get-Content -LiteralPath CHANGELOG.md -Raw -Encoding utf8
+          $section = [regex]::Match($changelog, "(?ms)^## \[$version\][^\r\n]*\r?\n(?<notes>.*?)(?=^## |\z)")
+          $notes = $section.Groups['notes'].Value.Trim()
+          if (-not $notes) {
+            throw "CHANGELOG.md needs a nonempty section for $env:GITHUB_REF_NAME."
+          }
+          $notesFile = Join-Path $env:RUNNER_TEMP 'volty-release-notes.md'
+          Set-Content -LiteralPath $notesFile -Value $notes -Encoding utf8NoBOM
+
           $releaseJson = gh release view $env:GITHUB_REF_NAME --json isDraft,isPrerelease,assets 2>$null
           if ($LASTEXITCODE -ne 0) {
-            $version = [regex]::Escape($env:GITHUB_REF_NAME.Substring(1))
-            $changelog = Get-Content -LiteralPath CHANGELOG.md -Raw
-            $section = [regex]::Match($changelog, "(?ms)^## \[$version\][^\r\n]*\r?\n(?<notes>.*?)(?=^## |\z)")
-            $notes = $section.Groups['notes'].Value.Trim()
-            if (-not $notes) {
-              throw "CHANGELOG.md needs a nonempty section for $env:GITHUB_REF_NAME."
+            $options = @()
+            if ($env:TRAY_ONLY -eq 'true') {
+              $options = @('--prerelease', '--latest=false', '--title', "Volty $env:GITHUB_REF_NAME (Tray only)")
             }
-
-            $releaseOptions = @('--draft', '--verify-tag')
             if ($linuxCandidate) {
-              $releaseOptions += @('--prerelease', '--latest=false', '--title', "Volty $env:GITHUB_REF_NAME (Linux release candidate)")
-            } else {
-              $releaseOptions += '--generate-notes'
+              $options = @('--prerelease', '--latest=false', '--title', "Volty $env:GITHUB_REF_NAME (Linux release candidate)")
             }
-            "## Release notes`n`n$notes" | gh release create $env:GITHUB_REF_NAME @releaseOptions --notes-file -
+            gh release create $env:GITHUB_REF_NAME --draft --verify-tag --notes-file $notesFile @options
             if ($LASTEXITCODE -ne 0) {
               exit $LASTEXITCODE
             }
@@ -213,7 +239,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) {
             exit $LASTEXITCODE
           }
-          gh release edit $env:GITHUB_REF_NAME --draft=false
+          gh release edit $env:GITHUB_REF_NAME --notes-file $notesFile --draft=false
           if ($LASTEXITCODE -ne 0) {
             exit $LASTEXITCODE
           }

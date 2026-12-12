@@ -1,12 +1,16 @@
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
-    env, fs, io,
+    collections::BTreeMap,
+    fs, io,
     path::{Path, PathBuf},
     time::Duration,
 };
 
-use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
+#[cfg(any(windows, test))]
+use rusqlite::OptionalExtension;
+use rusqlite::{params, Connection, TransactionBehavior};
 use serde::Serialize;
+#[cfg(any(windows, test))]
+use std::collections::{HashMap, HashSet};
 
 /// Version 5 adds a per-device preference for recording battery history.
 const SCHEMA_VERSION: i64 = 5;
@@ -14,6 +18,7 @@ const SCHEMA_VERSION: i64 = 5;
 const TRAY_ICON_STYLE_KEY: &str = "tray_icon_style";
 const TRAY_ICON_THEME_KEY: &str = "tray_icon_theme";
 const PINNED_DEVICE_KEY: &str = "pinned_device";
+#[cfg(any(windows, test))]
 const ADVANCED_OPTIONS_VISIBLE_KEY: &str = "advanced_options_visible";
 
 /// How the tray draws its battery percentage.
@@ -86,6 +91,7 @@ pub struct TrayDisplaySettings {
 /// discharge, and how long that watching took. Time Volty was not running is
 /// never counted, so the ratio is the device's real drain rate.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[cfg(any(windows, test))]
 pub struct DischargeRate {
     pub lost_percent: f64,
     pub alive_seconds: f64,
@@ -184,6 +190,7 @@ impl DeviceState {
         Ok(Self { connection })
     }
 
+    #[cfg(any(windows, test))]
     pub fn ordered_device_indices(
         &self,
         interface_key: &str,
@@ -199,6 +206,7 @@ impl DeviceState {
         Ok(indices)
     }
 
+    #[cfg(any(windows, test))]
     pub fn known_device_indices(
         &self,
         interface_key: &str,
@@ -222,6 +230,7 @@ impl DeviceState {
         Ok(indices)
     }
 
+    #[cfg(any(windows, test))]
     pub fn record(
         &mut self,
         interface_key: &str,
@@ -287,6 +296,7 @@ impl DeviceState {
 
     /// Returns whether history recording is enabled for an exact identity.
     /// Devices without an explicit preference keep the default enabled state.
+    #[cfg(any(windows, test))]
     pub fn history_recording_enabled(
         &self,
         identity: &str,
@@ -343,6 +353,7 @@ impl DeviceState {
         Ok(())
     }
 
+    #[cfg(any(windows, test))]
     pub fn notified_thresholds(
         &self,
     ) -> Result<HashMap<String, HashSet<u8>>, Box<dyn std::error::Error>> {
@@ -360,6 +371,7 @@ impl DeviceState {
         Ok(devices)
     }
 
+    #[cfg(any(windows, test))]
     pub fn mark_threshold_notified(
         &mut self,
         identity: &str,
@@ -387,6 +399,7 @@ impl DeviceState {
         Ok(())
     }
 
+    #[cfg(any(windows, test))]
     pub fn clear_notified_thresholds(
         &mut self,
         identity: &str,
@@ -405,6 +418,7 @@ impl DeviceState {
         Ok(())
     }
 
+    #[cfg(any(windows, test))]
     pub fn discharge_rates(
         &self,
     ) -> Result<HashMap<String, DischargeRate>, Box<dyn std::error::Error>> {
@@ -423,6 +437,7 @@ impl DeviceState {
         Ok(rows.collect::<Result<HashMap<_, _>, _>>()?)
     }
 
+    #[cfg(any(windows, test))]
     pub fn save_discharge_rates<'a>(
         &mut self,
         rates: impl IntoIterator<Item = (&'a str, DischargeRate)>,
@@ -478,30 +493,28 @@ impl DeviceState {
         Ok(settings)
     }
 
-    pub fn set_tray_icon_style(
+    pub(crate) fn set_tray_display(
         &mut self,
         style: TrayIconStyle,
-    ) -> Result<(), Box<dyn std::error::Error>> {
-        self.connection.execute(
-            "INSERT INTO settings (key, value) VALUES (?1, ?2)
-             ON CONFLICT (key) DO UPDATE SET value = excluded.value",
-            params![TRAY_ICON_STYLE_KEY, style.as_str()],
-        )?;
-        Ok(())
-    }
-
-    pub fn set_tray_icon_theme(
-        &mut self,
         theme: TrayIconTheme,
-    ) -> Result<(), Box<dyn std::error::Error>> {
+        pinned: Option<&str>,
+    ) -> rusqlite::Result<()> {
         self.connection.execute(
-            "INSERT INTO settings (key, value) VALUES (?1, ?2)
+            "INSERT INTO settings (key, value) VALUES (?1, ?2), (?3, ?4), (?5, ?6)
              ON CONFLICT (key) DO UPDATE SET value = excluded.value",
-            params![TRAY_ICON_THEME_KEY, theme.as_str()],
+            params![
+                TRAY_ICON_STYLE_KEY,
+                style.as_str(),
+                TRAY_ICON_THEME_KEY,
+                theme.as_str(),
+                PINNED_DEVICE_KEY,
+                pinned.unwrap_or_default(),
+            ],
         )?;
         Ok(())
     }
 
+    #[cfg(any(test, feature = "ui-preview"))]
     pub fn set_pinned_device(&mut self, identity: &str) -> Result<(), Box<dyn std::error::Error>> {
         if identity.is_empty() {
             return Err(io::Error::new(
@@ -514,15 +527,6 @@ impl DeviceState {
             "INSERT INTO settings (key, value) VALUES (?1, ?2)
              ON CONFLICT (key) DO UPDATE SET value = excluded.value",
             params![PINNED_DEVICE_KEY, identity],
-        )?;
-        Ok(())
-    }
-
-    pub fn clear_pinned_device(&mut self) -> Result<(), Box<dyn std::error::Error>> {
-        self.connection.execute(
-            "INSERT INTO settings (key, value) VALUES (?1, '')
-             ON CONFLICT (key) DO UPDATE SET value = excluded.value",
-            [PINNED_DEVICE_KEY],
         )?;
         Ok(())
     }
@@ -577,6 +581,7 @@ impl DeviceState {
         })
     }
 
+    #[cfg(any(windows, test))]
     pub fn advanced_options_visible(&self) -> Result<bool, Box<dyn std::error::Error>> {
         let value = self
             .connection
@@ -597,6 +602,7 @@ impl DeviceState {
         }
     }
 
+    #[cfg(any(windows, test))]
     pub fn set_advanced_options_visible(
         &mut self,
         visible: bool,
@@ -609,6 +615,7 @@ impl DeviceState {
         Ok(())
     }
 
+    #[cfg(any(windows, test))]
     pub fn import_legacy_monitored_devices(
         &mut self,
         devices: &BTreeMap<String, bool>,
@@ -628,8 +635,14 @@ impl DeviceState {
     }
 }
 
+#[cfg(target_os = "linux")]
+pub fn local_state_path() -> io::Result<PathBuf> {
+    Ok(crate::linux::state_dir()?.join("device-state.sqlite3"))
+}
+
+#[cfg(windows)]
 pub fn local_state_path() -> Result<PathBuf, io::Error> {
-    let local_app_data = env::var_os("LOCALAPPDATA").ok_or_else(|| {
+    let local_app_data = std::env::var_os("LOCALAPPDATA").ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::NotFound,
             "could not determine the local application data folder",
@@ -1105,10 +1118,12 @@ mod tests {
                 "pinned device identity must not be empty"
             );
             state
-                .set_tray_icon_style(TrayIconStyle::Percentage)
+                .set_tray_display(
+                    TrayIconStyle::Percentage,
+                    TrayIconTheme::Dark,
+                    Some("bluetooth:headset"),
+                )
                 .unwrap();
-            state.set_tray_icon_theme(TrayIconTheme::Dark).unwrap();
-            state.set_pinned_device("bluetooth:headset").unwrap();
         }
 
         {
@@ -1125,7 +1140,9 @@ mod tests {
 
         {
             let mut state = DeviceState::open(&path).unwrap();
-            state.clear_pinned_device().unwrap();
+            state
+                .set_tray_display(TrayIconStyle::Percentage, TrayIconTheme::Dark, None)
+                .unwrap();
             assert_eq!(state.tray_display().unwrap().pinned_device, None);
             state
                 .connection
@@ -1235,9 +1252,12 @@ mod tests {
                 .unwrap();
             assert_eq!(version, 5);
             state
-                .set_tray_icon_style(TrayIconStyle::Percentage)
+                .set_tray_display(
+                    TrayIconStyle::Percentage,
+                    TrayIconTheme::System,
+                    Some("hid:keep#1"),
+                )
                 .unwrap();
-            state.set_pinned_device("hid:keep#1").unwrap();
         }
 
         let state = DeviceState::open(&path).unwrap();

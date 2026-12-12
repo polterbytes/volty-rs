@@ -29,7 +29,7 @@ install -Dm644 crates/volty-tray/assets/volty-favicon.png \
     "$root/usr/share/icons/hicolor/192x192/apps/volty.png"
 install -Dm644 LICENSE "$root/usr/share/doc/volty/copyright"
 
-depends='systemd, dbus'
+depends='systemd, dbus, libvulkan1, libwayland-client0, libfontconfig1'
 shopt -s nullglob
 rules=(packaging/linux/*.rules)
 if (( ${#rules[@]} )); then
@@ -63,7 +63,7 @@ Section: utils
 Priority: optional
 Maintainer: Volty maintainers <PhilippPolterauer@users.noreply.github.com>
 Depends: $depends
-Recommends: upower, bluez, xdg-utils
+Recommends: upower, bluez, mesa-vulkan-drivers
 Homepage: https://github.com/PhilippPolterauer/volty-rs
 Description: Device battery monitor
  Volty displays supported device battery levels in the system tray.

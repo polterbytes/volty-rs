@@ -8,6 +8,7 @@ mod poll;
 mod session;
 mod startup;
 mod wake;
+pub(crate) use wake::notify_preferences;
 
 use device_ui::{
     apply_poll_result, is_device_monitored, update_monitored_device_menu, update_tray_devices,
@@ -32,14 +33,17 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use volty_battery::{BatteryStatus, DeviceId, DeviceLabel, ProviderEvent, SourceReading};
+use volty_battery::{
+    BatteryPercentage, BatteryState, BatteryStatus, DeviceId, DeviceLabel, ProviderEvent,
+    SourceReading,
+};
 
 #[cfg(feature = "self-update")]
 use crate::tray::UpdateCheckOrigin;
 use crate::{
-    about::show_about_window,
     capture,
     config::{config_path, AppConfig, LogLevel},
+    dashboard::live::{LiveDevice, LiveLevel, LivePublisher, LiveReading},
     diagnose::show_diagnose_window,
     logging::FileLogger,
     report::generate_diagnostic_report,
@@ -48,10 +52,18 @@ use crate::{
 };
 
 const CONFIG_RELOAD_DEBOUNCE: Duration = Duration::from_millis(200);
+const DEVICE_CHANGE_DEBOUNCE: Duration = Duration::from_millis(300);
 const UI_REFRESH_INTERVAL: Duration = Duration::from_secs(60);
 #[cfg(feature = "self-update")]
 const UPDATE_CHECK_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
 const MAX_DIAGNOSTIC_LOG_ENTRIES: usize = 200;
+
+fn is_charging(state: BatteryState) -> bool {
+    matches!(
+        state,
+        BatteryState::Charging | BatteryState::ChargingNearlyFull | BatteryState::ChargingSlow
+    )
+}
 
 #[derive(Clone)]
 struct DeviceReading {
@@ -79,10 +91,11 @@ struct App {
     notification_config_error: Option<String>,
     notifications: DeviceNotifications,
     session: DeviceSession,
+    live_publisher: Option<LivePublisher>,
     dashboard_shutdown_event: crate::DashboardShutdownEvent,
-    settings_shutdown_event: crate::DashboardSettingsShutdownEvent,
-    about_window_open: bool,
     config_reload_due: Option<Instant>,
+    discovery_due: Option<Instant>,
+    preferences_changed: Option<wake::PreferencesChanged>,
     next_ui_refresh: Instant,
     liveness: Liveness,
     history: Option<HistoryRecorder>,
@@ -98,19 +111,13 @@ pub fn run() -> Result<(), Box<dyn Error>> {
     wake::init()?;
     let _console_control_handler = wake::install_console_control_handler()?;
     let mut app = App::start()?;
+    app.prompt_for_startup_command_change();
     #[cfg(feature = "self-update")]
     app.start_update_check(UpdateCheckOrigin::Automatic)?;
     let result = app.run_loop();
     let dashboard_shutdown = app.dashboard_shutdown_event.signal();
-    let settings_shutdown = app.settings_shutdown_event.signal();
     if let Err(error) = &dashboard_shutdown {
         let message = format!("Could not close the dashboard during shutdown: {error}");
-        if let Err(log_error) = app.record_event(LogLevel::Error, &message) {
-            eprintln!("{message}; could not record the error: {log_error}");
-        }
-    }
-    if let Err(error) = &settings_shutdown {
-        let message = format!("Could not close Settings during shutdown: {error}");
         if let Err(log_error) = app.record_event(LogLevel::Error, &message) {
             eprintln!("{message}; could not record the error: {log_error}");
         }
@@ -123,15 +130,36 @@ pub fn run() -> Result<(), Box<dyn Error>> {
         .and(flushed.map_err(Into::into))
         .and(history_stopped.map_err(Into::into))
         .and(dashboard_shutdown.map_err(Into::into))
-        .and(settings_shutdown.map_err(Into::into))
 }
 impl App {
+    fn prompt_for_startup_command_change(&mut self) {
+        let actions = self.tray.action_sender();
+        // The Windows confirmation owns a modal message loop. Keep it off the
+        // tray thread so device polling and console shutdown can continue.
+        if let Err(error) = thread::Builder::new()
+            .name("volty-startup-confirmation".to_owned())
+            .spawn(move || {
+                if let Err(error) = crate::tray::confirm_startup_command_change() {
+                    if actions
+                        .send(TrayAction::StartupCommandError(error.to_string()))
+                        .is_ok()
+                    {
+                        wake::signal();
+                    }
+                }
+            })
+        {
+            let _ = self.record_event(
+                LogLevel::Warn,
+                &format!("Could not start startup confirmation: {error}"),
+            );
+        }
+    }
+
     fn start() -> Result<Self, Box<dyn Error>> {
         wake::init()?;
         let dashboard_shutdown_event = crate::DashboardShutdownEvent::create()?;
-        let settings_shutdown_event = crate::DashboardSettingsShutdownEvent::create()?;
         dashboard_shutdown_event.reset()?;
-        settings_shutdown_event.reset()?;
         let started = Instant::now();
         let mut startup = load_startup_state();
         let mut diagnostic_log = VecDeque::new();
@@ -184,6 +212,14 @@ impl App {
         );
         tray.set_pinned_device_checked(startup.tray_display.pinned_device.as_deref());
         tray.update_status("", "Searching for supported devices", None)?;
+        if let Err(error) = wake::listen_to_system(tray.window_handle()) {
+            eprintln!("{error}");
+        }
+        let preferences_changed = wake::PreferencesChanged::new()
+            .inspect_err(|error| {
+                eprintln!("Could not subscribe to shared preferences: {error}");
+            })
+            .ok();
         let config_watch = watch_config_file()?;
 
         if let Some(message) = startup.notification_config_error.as_deref() {
@@ -257,10 +293,15 @@ impl App {
             notification_config_error: startup.notification_config_error,
             notifications,
             session,
+            live_publisher: LivePublisher::start()
+                .inspect_err(|error| {
+                    eprintln!("Could not publish live battery state: {error}");
+                })
+                .ok(),
             dashboard_shutdown_event,
-            settings_shutdown_event,
-            about_window_open: false,
             config_reload_due: None,
+            discovery_due: None,
+            preferences_changed,
             next_ui_refresh: Instant::now() + UI_REFRESH_INTERVAL,
             liveness,
             history: None,
@@ -304,6 +345,7 @@ impl App {
             self.process_config_events()?;
             self.reload_config_if_due()?;
             self.process_poll_results()?;
+            self.process_system_events()?;
             while let Some(message) = self.history.as_ref().and_then(HistoryRecorder::warning) {
                 self.record_event(LogLevel::Warn, &message)?;
             }
@@ -316,13 +358,57 @@ impl App {
             let wait = self.config_reload_due.map_or(ui_wait, |due| {
                 due.saturating_duration_since(Instant::now()).min(ui_wait)
             });
+            let wait = self.discovery_due.map_or(wait, |due| {
+                due.saturating_duration_since(Instant::now()).min(wait)
+            });
             #[cfg(feature = "self-update")]
             let wait = self
                 .next_update_check
                 .saturating_duration_since(Instant::now())
                 .min(wait);
-            wake::wait(Some(wait))?;
+            if wake::wait(Some(wait), self.preferences_changed.as_ref())? {
+                self.refresh_committed_preferences()?;
+            }
         }
+    }
+
+    fn process_system_events(&mut self) -> io::Result<()> {
+        let events = wake::take_system_events();
+        if events & wake::REDISCOVER != 0 {
+            self.discovery_due
+                .get_or_insert_with(|| Instant::now() + DEVICE_CHANGE_DEBOUNCE);
+        }
+        if self.discovery_due.is_some_and(|due| Instant::now() >= due) {
+            self.discovery_due = None;
+            if self.session.discover().is_err() {
+                self.report_error("Discovery error", "device discovery poller has stopped")?;
+            }
+        }
+        if events & wake::APPEARANCE != 0 {
+            self.refresh_visible_devices()?;
+        }
+        Ok(())
+    }
+
+    fn refresh_committed_preferences(&mut self) -> Result<(), Box<dyn Error>> {
+        if let Some(state) = &self.monitor_state {
+            match state.monitored_devices() {
+                Ok(devices) if devices != self.monitored_devices => {
+                    self.monitored_devices = devices;
+                    self.notifications
+                        .retain_monitored_devices(&self.monitored_devices);
+                    self.discovery_due = Some(Instant::now() + DEVICE_CHANGE_DEBOUNCE);
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    self.report_error("Could not load monitoring preferences", &error.to_string())?
+                }
+            }
+        }
+        self.reload_notification_config()?;
+        self.refresh_visible_devices()?;
+        self.publish_live_devices()?;
+        Ok(())
     }
 
     #[cfg(feature = "self-update")]
@@ -344,7 +430,8 @@ impl App {
         }
         self.next_ui_refresh = now + UI_REFRESH_INTERVAL;
         let _ = self.liveness.write_heartbeat();
-        self.refresh_visible_devices()
+        self.refresh_visible_devices()?;
+        self.publish_live_devices()
     }
 
     fn process_tray_menu_events(&mut self) -> io::Result<()> {
@@ -380,11 +467,17 @@ impl App {
 
     fn handle_tray_action(&mut self, action: TrayAction) -> Result<bool, Box<dyn Error>> {
         match action {
-            TrayAction::OpenDashboard => self.launch_dashboard(false)?,
-            TrayAction::OpenSettings => self.launch_dashboard(true)?,
+            TrayAction::OpenDashboard => self.launch_window(&["dashboard"])?,
+            TrayAction::OpenSettings => self.launch_window(&["settings"])?,
+            TrayAction::StartupCommandError(error) => {
+                self.record_event(
+                    LogLevel::Warn,
+                    &format!("Could not check the Windows startup entry: {error}"),
+                )?;
+            }
             TrayAction::DashboardResult(Ok(())) => {}
             TrayAction::DashboardResult(Err(error)) => {
-                self.report_error("Dashboard error", &error)?;
+                self.report_error("Window error", &error)?;
             }
             TrayAction::DiscoverDevicesNow => self.discover_devices_now()?,
             TrayAction::OpenLogFile => self.open_log_file()?,
@@ -425,37 +518,7 @@ impl App {
                         | windows_sys::Win32::UI::WindowsAndMessaging::MB_ICONERROR,
                 );
             }
-            TrayAction::About => {
-                if !self.about_window_open {
-                    self.about_window_open = true;
-                    let action_sender = self.tray.action_sender();
-                    if let Err(error) =
-                        thread::Builder::new()
-                            .name("volty-about".to_owned())
-                            .spawn(move || {
-                                let result = show_about_window().map_err(|error| error.to_string());
-                                if action_sender
-                                    .send(TrayAction::AboutWindowResult(result))
-                                    .is_ok()
-                                {
-                                    wake::signal();
-                                }
-                            })
-                    {
-                        self.about_window_open = false;
-                        self.report_error(
-                            "About window error",
-                            &format!("could not start the About window thread: {error}"),
-                        )?;
-                    }
-                }
-            }
-            TrayAction::AboutWindowResult(result) => {
-                self.about_window_open = false;
-                if let Err(error) = result {
-                    self.report_error("About window error", &error)?;
-                }
-            }
+            TrayAction::About => self.launch_window(&["about"])?,
             TrayAction::ResetVolty => self.reset_volty()?,
             TrayAction::Quit => {
                 self.record_event(LogLevel::Info, "Volty shutting down")?;
@@ -466,21 +529,16 @@ impl App {
         Ok(true)
     }
 
-    fn launch_dashboard(&mut self, settings_page: bool) -> Result<(), Box<dyn Error>> {
+    fn launch_window(&mut self, arguments: &'static [&'static str]) -> Result<(), Box<dyn Error>> {
         let action_sender = self.tray.action_sender();
         if let Err(error) = thread::Builder::new()
-            .name("volty-dashboard".to_owned())
+            .name("volty-window".to_owned())
             .spawn(move || {
                 use std::os::windows::process::CommandExt;
 
-                let args = if settings_page {
-                    vec!["dashboard", "--settings", "--days", "7"]
-                } else {
-                    vec!["dashboard", "--window", "--days", "7"]
-                };
                 let result = (|| {
                     std::process::Command::new(std::env::current_exe()?)
-                        .args(args)
+                        .args(arguments)
                         .creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW)
                         .spawn()
                         .map(|_| ())
@@ -495,8 +553,8 @@ impl App {
             })
         {
             self.report_error(
-                "Dashboard error",
-                &format!("could not start dashboard worker thread: {error}"),
+                "Window error",
+                &format!("could not start window worker thread: {error}"),
             )?;
         }
         Ok(())
@@ -945,6 +1003,7 @@ impl App {
             Ok(()) => {
                 self.monitored_devices
                     .insert(identity.to_owned(), monitored);
+                crate::dashboard::notify_dashboard();
                 let refresh_failed = self.session.discover_if_monitored(monitored).is_err();
                 self.notifications
                     .retain_monitored_devices(&self.monitored_devices);
@@ -967,6 +1026,7 @@ impl App {
                     ),
                 )?;
                 self.session.retain_monitored(&self.monitored_devices);
+                self.publish_live_devices()?;
                 self.refresh_visible_devices()?;
                 if refresh_failed {
                     self.report_error("Discovery error", "device discovery poller has stopped")?;
@@ -1187,6 +1247,7 @@ impl App {
         self.active_config = config;
         let recovered = self.notification_config_error.take().is_some();
         if recovered || config_changed {
+            crate::dashboard::notify_appearance();
             self.record_event(LogLevel::Info, "Configuration reloaded successfully")?;
         }
         Ok(recovered || config_changed)
@@ -1238,11 +1299,20 @@ impl App {
         )
     }
     fn process_poll_results(&mut self) -> Result<(), Box<dyn Error>> {
+        let mut live_changed = false;
         #[allow(clippy::while_let_loop)]
         loop {
             match self.session.try_recv() {
-                Ok(update) => self.handle_poll_update(update)?,
-                Err(TryRecvError::Empty) => return Ok(()),
+                Ok(update) => {
+                    live_changed |= matches!(
+                        &update,
+                        PollUpdate::Event(
+                            ProviderEvent::Reading(_) | ProviderEvent::DeviceName { .. }
+                        ) | PollUpdate::Finished(_)
+                    );
+                    self.handle_poll_update(update)?;
+                }
+                Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => {
                     self.record_event(
                         LogLevel::Error,
@@ -1252,6 +1322,55 @@ impl App {
                 }
             }
         }
+        if live_changed {
+            self.publish_live_devices()?;
+        }
+        Ok(())
+    }
+
+    fn publish_live_devices(&mut self) -> io::Result<()> {
+        let stale_after = self.stale_after();
+        let Some(publisher) = &mut self.live_publisher else {
+            return Ok(());
+        };
+        let mut devices: Vec<_> = self
+            .session
+            .discovered_devices
+            .iter()
+            .map(|(id, name)| {
+                let reading = self
+                    .session
+                    .latest_readings
+                    .get(id)
+                    .filter(|reading| reading.observed_at.elapsed() <= stale_after)
+                    .map(|reading| LiveReading {
+                        level: match reading.battery.percentage {
+                            BatteryPercentage::Exact(value) => LiveLevel::Exact(value),
+                            BatteryPercentage::Estimated { value, .. } => {
+                                LiveLevel::Estimated(value)
+                            }
+                            BatteryPercentage::Unavailable => LiveLevel::Unavailable,
+                        },
+                        charging: is_charging(reading.battery.state),
+                        remaining_seconds: reading
+                            .estimated_time_remaining
+                            .map(|eta| eta.as_secs()),
+                    });
+                LiveDevice {
+                    identity: id.as_str().to_owned(),
+                    name: name.clone(),
+                    reading,
+                }
+            })
+            .collect();
+        devices.sort_unstable_by(|a, b| a.identity.cmp(&b.identity));
+        if let Err(error) = publisher.publish(devices) {
+            self.record_event(
+                LogLevel::Warn,
+                &format!("Could not publish live battery state: {error}"),
+            )?;
+        }
+        Ok(())
     }
 
     fn handle_poll_update(&mut self, update: PollUpdate) -> Result<(), Box<dyn Error>> {

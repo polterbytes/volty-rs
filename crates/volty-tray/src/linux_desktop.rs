@@ -1,3 +1,4 @@
+use crate::dashboard::live::{LiveDevice, LiveLevel, LiveReading};
 use crate::notify::{charging, notification_sample, NotificationEngine, NotificationError};
 use dbus::arg::PropMap;
 use dbus::arg::Variant;
@@ -67,6 +68,7 @@ type Layout = (i32, PropMap, Vec<Variant<Box<dyn dbus::arg::RefArg>>>);
 
 struct Tray {
     actions: Vec<Action>,
+    live: Vec<LiveDevice>,
     devices: Vec<String>,
     icon: &'static str,
     revision: u32,
@@ -134,12 +136,27 @@ impl Tray {
     }
 }
 
+pub(crate) fn read_live() -> Option<Vec<LiveDevice>> {
+    use dbus::blocking::stdintf::org_freedesktop_dbus::Properties;
+    let connection = Connection::new_session().ok()?;
+    let json: String = connection
+        .with_proxy(SERVICE, ITEM_PATH, Duration::from_secs(2))
+        .get(ITEM, "VoltyLiveDevices")
+        .ok()?;
+    serde_json::from_str(&json).ok()
+}
+
 fn export_tray(session: &Connection, tray: Arc<Mutex<Tray>>) {
     type State = Arc<Mutex<Tray>>;
     type Event = (i32, String, Variant<Box<dyn dbus::arg::RefArg>>, u32);
     type Pixmap = (i32, i32, Vec<u8>);
     let mut server = Crossroads::new();
     let item = server.register(ITEM, |interface| {
+        interface
+            .property("VoltyLiveDevices")
+            .get(|_, tray: &mut State| {
+                serde_json::to_string(&tray.lock().unwrap().live).map_err(|e| MethodErr::failed(&e))
+            });
         interface
             .property("Id")
             .get(|_, _: &mut State| Ok("volty".to_owned()));
@@ -363,6 +380,7 @@ pub(crate) fn run() -> Result<(), Box<dyn Error>> {
     let executable = std::env::current_exe()?;
     let tray = Arc::new(Mutex::new(Tray {
         actions: Vec::new(),
+        live: Vec::new(),
         devices: vec!["Checking batteries…".into()],
         icon: "battery-missing",
         revision: 0,
@@ -413,7 +431,29 @@ pub(crate) fn run() -> Result<(), Box<dyn Error>> {
                 summaries.push("No batteries detected".into());
             }
             let icon = battery_icon(devices.values());
-            if result.send((summaries, icon)).is_err() {
+            let live = devices
+                .values()
+                .map(|device| {
+                    use volty_battery::BatteryPercentage;
+                    let battery = &device.reading.battery;
+                    LiveDevice {
+                        identity: device.reading.id.as_str().to_owned(),
+                        name: device.reading.label.display(),
+                        reading: (!device.stale).then_some(LiveReading {
+                            level: match battery.percentage {
+                                BatteryPercentage::Exact(n) => LiveLevel::Exact(n),
+                                BatteryPercentage::Estimated { value, .. } => {
+                                    LiveLevel::Estimated(value)
+                                }
+                                BatteryPercentage::Unavailable => LiveLevel::Unavailable,
+                            },
+                            charging: charging(battery.state),
+                            remaining_seconds: None,
+                        }),
+                    }
+                })
+                .collect();
+            if result.send((summaries, icon, live)).is_err() {
                 break;
             }
         }
@@ -423,9 +463,10 @@ pub(crate) fn run() -> Result<(), Box<dyn Error>> {
     let mut polling = false;
     loop {
         match results.try_recv() {
-            Ok((summaries, icon)) => {
+            Ok((summaries, icon, live)) => {
                 polling = false;
                 let mut state = tray.lock().unwrap();
+                state.live = live;
                 if state.devices != summaries {
                     state.devices = summaries;
                     state.revision = state.revision.wrapping_add(1);
@@ -464,7 +505,7 @@ pub(crate) fn run() -> Result<(), Box<dyn Error>> {
             match action {
                 Action::Refresh => next_poll = Instant::now(),
                 Action::Dashboard => match Command::new(&executable)
-                    .args(["dashboard", "--open"])
+                    .arg("dashboard")
                     .stdin(Stdio::null())
                     .spawn()
                 {
@@ -488,7 +529,7 @@ fn refresh(
         device.stale = true;
         now.duration_since(device.last_seen) < EXPIRE_AFTER
     });
-    let (readings, warnings) = match result {
+    let (mut readings, warnings) = match result {
         Ok(result) => result,
         Err(err) => {
             eprintln!("Volty: battery poll failed: {err}");
@@ -498,9 +539,27 @@ fn refresh(
     for warning in warnings {
         eprintln!("Volty: {warning}");
     }
-    if let Err(err) = crate::history::record_readings(&readings) {
+    let state = match crate::state::DeviceState::open_local() {
+        Ok(state) => state,
+        Err(error) => {
+            eprintln!("Volty: could not read device preferences: {error}");
+            return;
+        }
+    };
+    match state.monitored_devices() {
+        Ok(monitored) => {
+            readings.retain(|reading| monitored.get(reading.id.as_str()) != Some(&false));
+            devices.retain(|id, _| monitored.get(id.as_str()) != Some(&false));
+        }
+        Err(error) => {
+            eprintln!("Volty: could not read monitoring preferences: {error}");
+            return;
+        }
+    }
+    if let Err(err) = crate::history::record_readings(&readings, &state) {
         eprintln!("Volty: could not record battery history: {err}");
     }
+    let config = crate::config::AppConfig::load().unwrap_or_default();
     for reading in readings {
         let device = devices.entry(reading.id.clone()).or_insert_with(|| Device {
             reading: reading.clone(),
@@ -511,6 +570,10 @@ fn refresh(
         device.reading = reading;
         device.last_seen = now;
         device.stale = false;
+        if let Err(error) = device.notifications.set_config(&config) {
+            eprintln!("Volty: {error}");
+            continue;
+        }
         if let Some(session) = session {
             notify(session, device, now);
         }
@@ -537,7 +600,10 @@ fn notify(session: &Connection, device: &mut Device, now: Instant) {
     }
 }
 
-fn dispatch_notification(session: &Connection, body: &str) -> Result<(), NotificationError> {
+pub(crate) fn dispatch_notification(
+    session: &Connection,
+    body: &str,
+) -> Result<(), NotificationError> {
     session
         .with_proxy(
             "org.freedesktop.Notifications",

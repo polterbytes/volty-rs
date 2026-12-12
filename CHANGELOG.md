@@ -7,12 +7,46 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Linux now opens the native dashboard, settings, and About windows on Wayland and X11. The tray and `volty dashboard` show live readings without exporting HTML.
+
+## [1.0.0] - 2026-12-12
+
+### Breaking changes
+
+- `volty dashboard` now opens the native Windows dashboard directly. Remove `--window` from existing commands. HTML export and the `--output` and `--no-open` options have been removed. To save readings, select a time range in Battery history and export the readings as CSV.
+
+### Added
+
+- Compare devices on an interactive battery chart. Hover over the chart or use the arrow keys to inspect readings, charging state and available voltage. Zoom into a time range to investigate a drop.
+- See estimated time remaining, charging progress and discharge rates alongside recorded history. Forecasts are shown separately from measured readings.
+- Manage monitoring and history recording independently for each device. Review affected data before clearing readings or diagnostic files.
+
+### Changed
+
+- The dashboard, Settings and About now share one native window with light and dark themes. WebView2 is no longer required.
+- Single-device history uses the full window width. Short sessions are easier to spot in long histories, and the cursor snaps to nearby readings without filling offline gaps.
+- The default polling interval is now 5 seconds instead of 120 seconds. Existing custom intervals are preserved.
+- Volty now records battery history in the background so database writes do not block tray interactions.
+
+### Fixed
+
+- Updated the portable updater to verify downloads against the current GitHub repository.
+
 ## [0.18.0-linux-rc.2] - 2026-12-05
 
 ### Added
 
 - Linux desktop beta for Ubuntu 24.04 LTS amd64 with live peripheral battery readings, a tray icon, low-battery notifications, local history, dashboard export, and hardware capture and replay.
 - The Debian package installs an application launcher and udev access rules for supported devices. Start Volty from the applications menu or run `volty tray` in a desktop session with StatusNotifierItem support.
+
+## [0.18.0-tray-only.1] - 2026-11-29
+
+### Added
+
+- Published a portable Windows x64 tray-only prerelease with battery readings, alerts, native Settings, and About. Left-click the tray icon to open Settings.
+- The tray-only build omits the battery dashboard, its history and data-management pages, HTML dashboard export, and in-app updates.
 
 ## [0.17.0] - 2026-11-24
 

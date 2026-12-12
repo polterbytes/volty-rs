@@ -1,5 +1,6 @@
+#[cfg(any(windows, test))]
+use std::collections::BTreeMap;
 use std::{
-    collections::BTreeMap,
     error::Error,
     fmt, fs,
     io::Write,
@@ -12,7 +13,7 @@ use toml_edit::DocumentMut;
 use crate::state::{TrayIconStyle, TrayIconTheme};
 
 use crate::notify::{DEFAULT_LOW_BATTERY_COOLDOWN_MINUTES, DEFAULT_LOW_BATTERY_THRESHOLDS};
-pub const DEFAULT_POLL_INTERVAL_SECONDS: u64 = 120;
+pub const DEFAULT_POLL_INTERVAL_SECONDS: u64 = 5;
 pub const DEFAULT_RETRY_INTERVAL_SECONDS: u64 = 15;
 pub const DEFAULT_BATTERY_ETA_WINDOW_MINUTES: u64 = 10;
 pub const DEFAULT_STALE_AFTER_MINUTES: u64 = 15;
@@ -72,6 +73,7 @@ pub struct BatteryColorMap {
 }
 
 impl BatteryColorMap {
+    #[cfg(any(windows, test))]
     pub fn color_for(self, percentage: u8) -> [u8; 3] {
         let percentage = percentage.min(100);
         if percentage <= self.red_max_percent {
@@ -94,6 +96,7 @@ impl BatteryColorMap {
     }
 }
 
+#[cfg(any(windows, test))]
 fn interpolate_color(start: [u8; 3], end: [u8; 3], position: u16, span: u16) -> [u8; 3] {
     let channel = |from: u8, to: u8| {
         let from = u16::from(from);
@@ -150,6 +153,7 @@ impl LogLevel {
         }
     }
 
+    #[cfg(any(windows, test))]
     pub fn includes(self, event_level: Self) -> bool {
         event_level <= self
     }
@@ -212,6 +216,7 @@ impl AppConfig {
         parse_toml(&contents, &path)
     }
 
+    #[cfg(windows)]
     pub fn ensure_config_file() -> Result<PathBuf, ConfigError> {
         let path = config_path()
             .ok_or_else(|| ConfigError::new("could not determine the user configuration folder"))?;
@@ -231,7 +236,7 @@ impl AppConfig {
              # low_battery_thresholds = {:?}\n\
              # Minutes before repeating an alert at or below the lowest threshold; 0 disables repeats.\n\
              # low_battery_cooldown_minutes = {}\n\
-             # Seconds between successful battery readings (10-3600).\n\
+             # Seconds between successful battery readings (5-3600).\n\
              # poll_interval_seconds = {}\n\
              # Seconds between retries after a polling error (5-300).\n\
              # retry_interval_seconds = {}\n\
@@ -344,6 +349,7 @@ pub fn config_path() -> Option<PathBuf> {
     }
 }
 
+#[cfg(windows)]
 pub fn load_legacy_monitored_devices() -> Result<BTreeMap<String, bool>, ConfigError> {
     let Some(path) = config_path() else {
         return Ok(BTreeMap::new());
@@ -360,6 +366,7 @@ fn config_file_exists(path: &Path) -> Result<bool, ConfigError> {
     })
 }
 
+#[cfg(any(windows, test))]
 fn load_legacy_monitored_devices_from(
     path: impl AsRef<Path>,
 ) -> Result<BTreeMap<String, bool>, ConfigError> {
@@ -407,6 +414,7 @@ fn load_legacy_monitored_devices_from(
     Ok(monitored_devices)
 }
 
+#[cfg(windows)]
 pub fn remove_legacy_monitored_devices() -> Result<(), ConfigError> {
     let Some(path) = config_path() else {
         return Ok(());
@@ -420,7 +428,7 @@ pub fn update_dashboard_settings(settings: &DashboardSettingsUpdate) -> Result<(
     update_dashboard_settings_at(path, settings)
 }
 
-fn update_dashboard_settings_at(
+pub(crate) fn update_dashboard_settings_at(
     path: impl AsRef<Path>,
     settings: &DashboardSettingsUpdate,
 ) -> Result<(), ConfigError> {
@@ -520,6 +528,7 @@ fn update_config_document(
     })
 }
 
+#[cfg(any(windows, test))]
 fn remove_legacy_monitored_devices_from(path: impl AsRef<Path>) -> Result<(), ConfigError> {
     let path = path.as_ref();
     if !config_file_exists(path)? {
@@ -630,7 +639,7 @@ fn parse_toml(contents: &str, path: &Path) -> Result<AppConfig, ConfigError> {
             }
             "poll_interval_seconds" => {
                 config.poll_interval_seconds =
-                    parse_interval(value, "poll_interval_seconds", 10, 3600, "seconds", path)?;
+                    parse_interval(value, "poll_interval_seconds", 5, 3600, "seconds", path)?;
             }
             "retry_interval_seconds" => {
                 config.retry_interval_seconds =
@@ -936,6 +945,13 @@ mod tests {
                 ..AppConfig::default()
             }
         );
+        assert_eq!(
+            parse_toml("poll_interval_seconds = 5\n", path).unwrap(),
+            AppConfig {
+                poll_interval_seconds: 5,
+                ..AppConfig::default()
+            }
+        );
         for level in [
             LogLevel::Error,
             LogLevel::Warn,
@@ -1042,7 +1058,7 @@ mod tests {
             "low_battery_cooldown_minutes = -1",
             "low_battery_cooldown_minutes = \"120\"",
             "low_battery_threshold = 20",
-            "poll_interval_seconds = 9",
+            "poll_interval_seconds = 4",
             "poll_interval_seconds = 3601",
             "poll_interval_seconds = \"120\"",
             "retry_interval_seconds = 4",

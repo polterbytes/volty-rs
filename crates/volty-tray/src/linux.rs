@@ -17,7 +17,8 @@ const USAGE: &str = "Usage: volty [tray | status | history | dashboard | capture
   tray                      Monitor batteries in the desktop session (default)
   status                    Print current peripheral readings and their sources
   history                   Show recorded samples and summaries
-  dashboard                 Export a local HTML dashboard (--open launches it)
+  dashboard                 Open native battery history and device management
+  settings | about          Open settings or About Volty
   capture                   Capture, inspect or replay battery diagnostics
   autostart enable|disable  Start the installed tray when you log in";
 
@@ -48,7 +49,6 @@ pub(crate) fn run(command: Option<&str>, args: &[String]) -> Result<(), Box<dyn 
             }
             Ok(())
         }
-        Some("dashboard") => crate::dashboard::run_cli(args),
         Some("autostart") => autostart(args),
         Some("help" | "-h" | "--help") if args.is_empty() => {
             println!("{USAGE}");
@@ -56,6 +56,66 @@ pub(crate) fn run(command: Option<&str>, args: &[String]) -> Result<(), Box<dyn 
         }
         _ => Err(format!("invalid command or arguments\n{USAGE}").into()),
     }
+}
+
+/// GPUI 0.2 binds xdg_wm_base v2 unconditionally. Older compositors
+/// (including WSLg) can still host the dashboard through XWayland.
+pub(crate) fn select_display() -> Result<(), Box<dyn Error>> {
+    use std::os::unix::process::CommandExt;
+    use wayland_client::{
+        globals::{registry_queue_init, GlobalListContents},
+        protocol::wl_registry,
+        Connection, Dispatch, QueueHandle,
+    };
+
+    struct DisplayProbe;
+    impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for DisplayProbe {
+        fn event(
+            _: &mut Self,
+            _: &wl_registry::WlRegistry,
+            _: wl_registry::Event,
+            _: &GlobalListContents,
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+        }
+    }
+
+    let available = |key| env::var_os(key).is_some_and(|value| !value.is_empty());
+    let x11 = available("DISPLAY");
+    if !available("WAYLAND_DISPLAY") {
+        return if x11 {
+            Ok(())
+        } else {
+            Err("The native dashboard requires a Wayland or X11 display.".into())
+        };
+    }
+    let supported = Connection::connect_to_env()
+        .ok()
+        .and_then(|conn| registry_queue_init::<DisplayProbe>(&conn).ok())
+        .is_some_and(|(globals, _)| {
+            globals.contents().with_list(|list| {
+                [
+                    ("xdg_wm_base", 2),
+                    ("wl_compositor", 3),
+                    ("wl_shm", 1),
+                    ("wl_seat", 1),
+                ]
+                .iter()
+                .all(|&(name, min)| list.iter().any(|g| g.interface == name && g.version >= min))
+            })
+        });
+    if supported {
+        return Ok(());
+    }
+    if !x11 {
+        return Err("Cannot connect to a compatible Wayland desktop (xdg_wm_base v2 required) and DISPLAY is unset.".into());
+    }
+    Err(std::process::Command::new(env::current_exe()?)
+        .args(env::args_os().skip(1))
+        .env_remove("WAYLAND_DISPLAY")
+        .exec()
+        .into())
 }
 
 pub(crate) struct Monitor {
@@ -139,8 +199,14 @@ pub(crate) fn state_dir() -> io::Result<PathBuf> {
     Ok(xdg_dir("XDG_STATE_HOME", ".local/state")?.join("volty"))
 }
 
-pub(crate) fn cache_dir() -> io::Result<PathBuf> {
-    Ok(xdg_dir("XDG_CACHE_HOME", ".cache")?.join("volty"))
+pub(crate) fn start_on_boot_enabled() -> io::Result<bool> {
+    xdg_dir("XDG_CONFIG_HOME", ".config")?
+        .join("autostart/volty.desktop")
+        .try_exists()
+}
+
+pub(crate) fn set_start_on_boot_enabled(enabled: bool) -> Result<(), Box<dyn Error>> {
+    autostart(&[if enabled { "enable" } else { "disable" }.into()])
 }
 
 pub(crate) fn write_private_file(path: &Path, data: &[u8]) -> io::Result<()> {

@@ -36,13 +36,14 @@ normal tray path.
 
 ## Linux desktop beta
 
-On Debian or Ubuntu, install `pkg-config`, `libudev-dev`, and `libdbus-1-dev`.
+On Debian or Ubuntu, install `pkg-config`, `libudev-dev`, `libdbus-1-dev`, `libxkbcommon-x11-dev`, `libwayland-dev`, `libfontconfig-dev`, and `libvulkan-dev`.
 Use a normal desktop account to check hardware access. The status command also
 runs in a terminal without a graphical session.
 
 ```sh
 cargo build -p volty-tray --locked
 target/debug/volty status
+target/debug/volty dashboard
 target/debug/volty tray
 target/debug/volty capture inspect tests/hardware/g502x-plus-unified.volty.jsonl
 target/debug/volty capture replay tests/hardware/g502x-plus-unified.volty.jsonl
@@ -51,11 +52,86 @@ target/debug/volty capture replay tests/hardware/g502x-plus-unified.volty.jsonl
 Run `cargo test --workspace --all-features --locked` with `dbus-daemon` and
 `busctl` installed. The Linux desktop integration test starts a private bus
 with a synthetic BlueZ headset and checks the CLI, running tray, history
-database, and dashboard export. Ubuntu packaging CI also installs, upgrades,
+database, and live dashboard readings. Ubuntu packaging CI also installs, upgrades,
 and removes the built package. For physical device tests, follow the
 [Linux capture procedure](hardware-capture.md#linux-snapshots).
 
+## Native UI preview
+
+Use `./scripts/ui-preview.ps1 About -Narrow -Theme Light` to preview the About section in Settings. The tray’s **About Volty** action and `volty dashboard --about` open the same section.
+
+Use PowerShell 7 from the workspace root. The script builds incrementally with
+the `ui-preview` Cargo profile, then opens the requested page in the native
+Volty window with a disposable fixture. The first build prepares the preview
+profile's dependency cache.
+
+```powershell
+./scripts/ui-preview.ps1 History
+./scripts/ui-preview.ps1 -ScreenshotSet "target/dashboard-screenshots"
+./scripts/ui-preview.ps1 Manage -Theme Light -NoBuild
+./scripts/ui-preview.ps1 Cleanup -Narrow -NoBuild -Screenshot "$env:TEMP/volty-cleanup.png"
+./scripts/ui-preview.ps1 Settings -Size 1024x760 -NoBuild
+./scripts/ui-preview.ps1 InvalidSettings -Theme Light -NoBuild
+./scripts/ui-preview.ps1 History -Empty -NoBuild
+./scripts/ui-preview.ps1 History -HistoryState sparse-mouse -Size 1226x765 -NoBuild
+./scripts/ui-preview.ps1 Typography -NoBuild
+./scripts/ui-preview.ps1 -Stop
+```
+
+The sparse mouse fixture shows a month of short wake periods, charging and a long offline gap. Move the pointer across the chart to inspect individual readings. With the chart focused, use Left and Right to step through samples, Home and End to reach the range boundaries, and Escape to clear the cursor. **Chart view → Cursor readings** toggles the readout independently of the Readings table.
+
+Rerun the command after a Rust or layout change. Use `-NoBuild` to switch
+scenarios with the already-built executable. `-Screenshot` waits for the
+requested content and saves the native window as PNG. `-Size` takes logical
+pixels. It sets the dashboard client area or the Settings outer window.
+`-Narrow` selects 700 × 560.
+
+`-ScreenshotSet` builds once and captures the main dashboard pages and their
+important states at Volty's default window size (1240 × 800 logical pixels, shorter on scaled displays).
+The set includes both states of the hover inspector and Readings table, the
+expanded chart, empty history, the cleanup confirmation, all four Settings
+sections, invalid Settings, and About. Captures use the client area at the
+display's DPI and include Volty's custom title bar.
+Use `-Theme Light` for the light set or `-NoBuild` to reuse a current preview
+build. The command prints each PNG path and closes its preview when done.
+
+`Typography` compares the current Inter treatment with Verdana and other
+weights, sizes, contrasts, and fonts using the selected theme.
+
+The native dashboard uses GPUI. Release builds need the Windows SDK's
+`fxc.exe`, which GPUI locates automatically or via `GPUI_FXC_PATH`.
+
+The launcher restarts the preview executable for this checkout. Volty's
+installed tray, dashboard, and Settings can stay open. Every launch starts
+with fresh sample history, live device states, and preferences. Cleanup,
+device controls, and Settings saves use the disposable profile. The startup
+checkbox and test-notification command simulate their effects for UI testing.
+
+For a visual change, rebuild and capture the affected scenario. For fixture
+or isolation changes, also run the focused tests. Run the workspace checks
+above before handing off a set of changes.
+
+```powershell
+cargo test -p volty-tray --features ui-preview --locked dashboard::preview
+```
+
+### Manage data
+
+Manage data uses the native dashboard shell, navigation, palette, typography, and DPI scaling. It shares Battery history’s device icons, series colors, battery indicator, table cell layout, and row highlighting. The device picker now uses the same inventory and selected identity as the other pages.
+
+Settings and Manage data share the responsive settings row, text field, and toggle. Manage data also reuses the dashboard’s background workers, refresh signals, and confirmation dialog. The dialog now shows the retention period, affected counts and device names, and the permanence warning. Cleanup rechecks the affected device identities, reading counts, and time bounds inside the deletion transaction.
+
+The new page-specific pieces are the searchable, sortable inventory table, device detail and cleanup layouts, and overview counters. The diagnostic list uses the supplied file icon and the existing file deletion operations. Inactive-device cleanup removes history. Forget device also clears stored monitoring, recording, and tray preferences.
+
 ## README visuals
+
+After editing `crates/volty-tray/assets/volty-icon.svg`, regenerate the Windows
+icon, dashboard and MSIX artwork, and documentation logos from the workspace
+root:
+
+```powershell
+uv run scripts/render-brand.py
+```
 
 The renderer test generates temporary PNG previews for the README hero and tray
 icon comparison without launching the tray app:

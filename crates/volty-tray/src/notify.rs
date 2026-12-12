@@ -13,7 +13,6 @@ use std::{
 
 use volty_battery::{BatteryState, BatteryStatus};
 
-#[cfg(windows)]
 use crate::config::{normalize_low_battery_thresholds, AppConfig};
 #[cfg(windows)]
 use std::path::Path;
@@ -160,7 +159,6 @@ impl NotificationEngine {
 
     /// Applies a validated configuration without resetting thresholds that are
     /// still configured and already alerted in this discharge cycle.
-    #[cfg(windows)]
     pub fn set_config(&mut self, config: &AppConfig) -> Result<(), NotificationError> {
         let thresholds = configured_thresholds(config)?;
         self.notified_thresholds
@@ -246,7 +244,6 @@ impl NotificationEngine {
     }
 }
 
-#[cfg(windows)]
 fn configured_thresholds(config: &AppConfig) -> Result<Vec<u8>, NotificationError> {
     normalize_low_battery_thresholds(&config.low_battery_thresholds)
         .map_err(|error| NotificationError::new(error.to_string()))

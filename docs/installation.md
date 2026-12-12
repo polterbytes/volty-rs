@@ -66,7 +66,8 @@ session and confirm that its tray icon appears.
 
 - `volty status` prints live peripheral readings and their sources.
 - `volty history --csv` shows samples collected while the tray was running.
-- `volty dashboard --open` exports the dashboard and opens it in your browser.
+- `volty dashboard` opens native battery history and device management on Wayland or X11. A Vulkan driver is required.
+- `volty settings` opens alerts, appearance, and sign-in preferences. `volty about` opens About Volty.
 - `volty autostart enable` starts the installed tray at login for the current
   user. Use `volty autostart disable` to turn it off.
 
@@ -78,16 +79,9 @@ preserve user data in `$XDG_STATE_HOME/volty`, which defaults to
 ## Arch Linux and Omarchy
 
 The x86-64 Arch package installs Volty, its desktop launcher, and its udev
-rules. From the package download directory, run:
-
-```sh
-sha256sum --check volty-0.18.0rc2-1-x86_64.pkg.tar.zst.sha256 &&
-  sudo pacman -U ./volty-0.18.0rc2-1-x86_64.pkg.tar.zst
-```
-
-To build the package yourself, run `makepkg -si` in `packaging/arch` from
-an up-to-date Arch system with `base-devel` installed. The recipe builds
-the tagged Volty release candidate.
+rules. To build the native GUI from this checkout, run `makepkg -si` in
+`packaging/arch` on an up-to-date Arch system with `base-devel` installed.
+Install a Vulkan driver for your GPU.
 
 Open **Volty** from the applications menu or run `volty tray` as your desktop
 user. If a supported USB device or receiver was already plugged in, reload the
@@ -149,13 +143,10 @@ dashboard uses the same system-aware appearance.
 
 ## Battery history dashboard
 
-Left-click the tray icon to open the local dashboard in a native WebView2
-window. It starts with a summary of tracked devices, data points, and online
-devices, followed by per-device battery details and history charts. Use the
-device selector or search field to narrow the view. In the native window, the
-Refresh button reloads the latest saved history. The layout adapts to narrow
-windows, and its colors follow the Windows light or dark theme. If WebView2 is
-unavailable, Volty opens a read-only HTML snapshot in your default browser.
+Left-click the tray icon to open the native dashboard. The device list has a
+search field and a date-range picker. Select a device to see its battery trend,
+estimated time remaining, activity, and individual readings. **Refresh** reloads
+the latest saved history. The dashboard follows the app theme set in **Settings**.
 
 Choose **Settings** in the dashboard or **Settings...** from the tray menu to
 open a dedicated native window for low-battery thresholds, repeat timing,

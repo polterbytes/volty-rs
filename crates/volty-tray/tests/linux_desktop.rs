@@ -2,7 +2,6 @@
 
 use std::{
     io::{BufRead, BufReader},
-    os::unix::fs::PermissionsExt,
     path::Path,
     process::{Child, Command, Output, Stdio},
     sync::{
@@ -206,6 +205,12 @@ fn private_bus_reading_reaches_status_history_and_dashboard() {
     }
     let icon: String = item.get("org.kde.StatusNotifierItem", "IconName").unwrap();
     assert_eq!(icon, "battery-caution");
+    let live: String = item
+        .get("org.kde.StatusNotifierItem", "VoltyLiveDevices")
+        .unwrap();
+    let live: serde_json::Value = serde_json::from_str(&live).unwrap();
+    assert_eq!(live[0]["name"], "Integration headset");
+    assert_eq!(live[0]["reading"]["level"]["Exact"], 9);
     menu.method_call::<(), _, _, _>(
         "com.canonical.dbusmenu",
         "Event",
@@ -221,14 +226,8 @@ fn private_bus_reading_reaches_status_history_and_dashboard() {
         assert!(Instant::now() < deadline, "tray did not quit");
         thread::sleep(Duration::from_millis(50));
     }
-    run(volty().arg("dashboard"));
-    let dashboard = dir.path().join("cache/volty/dashboard.html");
-    let html = std::fs::read_to_string(&dashboard).unwrap();
-    assert!(html.contains("Integration headset") && html.contains("\"latest_percent\":9"));
-    assert_eq!(
-        dashboard.metadata().unwrap().permissions().mode() & 0o777,
-        0o600
-    );
+    let help = run(volty().args(["dashboard", "--help"]));
+    assert!(String::from_utf8_lossy(&help.stdout).contains("native battery history"));
     run(volty().args(["autostart", "enable"]));
     let launcher = dir.path().join(Path::new("config/autostart/volty.desktop"));
     assert!(std::fs::read_to_string(&launcher)
@@ -236,4 +235,31 @@ fn private_bus_reading_reaches_status_history_and_dashboard() {
         .contains("Exec=volty tray"));
     run(volty().args(["autostart", "disable"]));
     assert!(!launcher.exists());
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display, xwininfo, Vulkan and a session bus"]
+fn native_dashboard_opens_on_x11() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut dashboard = ChildGuard(
+        Command::new(env!("CARGO_BIN_EXE_volty"))
+            .arg("dashboard")
+            .env_remove("WAYLAND_DISPLAY")
+            .env("XDG_CONFIG_HOME", dir.path().join("config"))
+            .env("XDG_STATE_HOME", dir.path().join("state"))
+            .spawn()
+            .unwrap(),
+    );
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        if let Some(status) = dashboard.0.try_wait().unwrap() {
+            panic!("native dashboard exited before opening: {status}");
+        }
+        let tree = run(Command::new("xwininfo").args(["-root", "-tree"]));
+        if String::from_utf8_lossy(&tree.stdout).contains("\"Volty Dashboard\"") {
+            break;
+        }
+        assert!(Instant::now() < deadline, "native dashboard did not open");
+        thread::sleep(Duration::from_millis(100));
+    }
 }

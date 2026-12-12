@@ -1,7 +1,7 @@
 # Volty
 
 <p align="center" class="volty-logo">
-  <img src="icon.png" alt="Volty-RS logo" width="220">
+  <img src="icon.png" alt="Volty logo" width="220">
 </p>
 
 Volty monitors peripheral batteries on Windows and Linux. The Windows tray supports HID devices and
@@ -13,13 +13,13 @@ tray build; validated examples and limitations are listed in the device guide.
 The [Linux desktop beta](installation.md#ubuntu-2404-lts) reads peripheral
 batteries from UPower, BlueZ, kernel power supplies, and Logitech HID++.
 The CLI shows the source for each reading. The desktop tray adds local
-history, low-battery notifications, and an HTML dashboard.
+history, low-battery notifications, and the native battery dashboard.
 
 Volty is a hobby project with limited hardware validation. Device support and
 battery readings are best-effort; Volty is not production-ready and is not
 affiliated with Logitech.
 
-![Volty battery tray tooltip, light-theme right-click menu, and low-battery alert](hero.png)
+![Volty battery history dashboard, tray icon styles, and low-battery alert](hero.png)
 
 ## Start here
 
@@ -32,14 +32,12 @@ affiliated with Logitech.
 
 - Windows 10/11, 64-bit x86; standalone executable, no installer.
 - The native Rust tray app used **about 4 MiB of private RAM** in a Windows
-  measurement of Volty 0.17.0. The dashboard loads WebView2 only when opened,
-  and its processes exit when the window closes.
+  measurement of Volty 0.17.0. The native dashboard runs in a separate process that exits when the window closes.
   See [memory footprint](diagnostics.md#memory-footprint).
 - Theme-aware battery tray icon and menu, per-device monitoring, configurable
   low-battery alerts, estimated time remaining, and local history.
-- Left-click the tray icon to open the responsive battery-history dashboard in
-  a native WebView2 window, with a browser fallback; right-click for device
-  stats and other actions.
+- Left-click the tray icon to open the native battery-history dashboard.
+  Right-click for device stats and other actions.
 - Hardware captures can be inspected and replayed locally; Volty never uploads
   diagnostics automatically.
 - The default build monitors HID devices, XInput gamepads, and Bluetooth

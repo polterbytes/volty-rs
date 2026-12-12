@@ -130,7 +130,12 @@ fn record_samples(
             )),
         };
         match result {
-            Ok(_) => last_error = None,
+            Ok(inserted) => {
+                if inserted {
+                    crate::dashboard::notify_dashboard();
+                }
+                last_error = None;
+            }
             Err(message) => {
                 if stopping.load(Ordering::Relaxed) {
                     warn(format!("{message}; stopped flushing battery history"));

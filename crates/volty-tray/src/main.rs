@@ -1,14 +1,14 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 #[cfg(windows)]
-mod about;
-#[cfg(windows)]
 mod app;
 #[cfg(windows)]
 mod app_icon;
 #[cfg(any(windows, target_os = "linux"))]
+mod battery_duration;
+#[cfg(any(windows, target_os = "linux"))]
 mod capture;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 mod config;
 #[cfg(any(windows, target_os = "linux"))]
 mod dashboard;
@@ -39,7 +39,7 @@ mod provider;
 mod replay;
 #[cfg(windows)]
 mod report;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 mod state;
 #[cfg(windows)]
 mod tray;
@@ -52,7 +52,11 @@ mod win32;
 
 fn main() {
     #[cfg(windows)]
-    if let Err(error) = app_icon::set_process_app_user_model_id() {
+    let command = std::env::args().nth(1);
+    #[cfg(windows)]
+    let preview = cfg!(feature = "ui-preview") && command.as_deref() == Some("ui-preview");
+    #[cfg(windows)]
+    if let Err(error) = app_icon::set_process_app_user_model_id(preview) {
         show_error(&format!(
             "volty: could not set the Windows application identity: {error}"
         ));
@@ -61,14 +65,17 @@ fn main() {
 
     #[cfg(windows)]
     let cli_mode = matches!(
-        std::env::args().nth(1).as_deref(),
-        Some("hid" | "capture" | "history" | "dashboard")
+        command.as_deref(),
+        Some("hid" | "capture" | "history" | "dashboard" | "settings" | "about" | "ui-preview")
     );
     #[cfg(windows)]
-    let dashboard_window_mode = std::env::args()
-        .skip(2)
-        .any(|argument| argument == "--window" || argument == "--settings")
-        && std::env::args().nth(1).as_deref() == Some("dashboard");
+    let dashboard_window_mode = (cfg!(feature = "dashboard")
+        && command.as_deref() == Some("dashboard")
+        && !std::env::args()
+            .skip(2)
+            .any(|arg| matches!(arg.as_str(), "--help" | "-h" | "help")))
+        || matches!(command.as_deref(), Some("settings" | "about"))
+        || preview && !std::env::args().any(|arg| matches!(arg.as_str(), "--help" | "-h"));
 
     #[cfg(windows)]
     if !cli_mode {
@@ -231,8 +238,26 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         Some("capture") => capture::run_cli(&args.collect::<Vec<_>>()),
         #[cfg(any(windows, target_os = "linux"))]
         Some("history") => history::run_cli(&args.collect::<Vec<_>>()),
-        #[cfg(windows)]
-        Some("dashboard") => run_dashboard_cli(&args.collect::<Vec<_>>()),
+        #[cfg(any(windows, target_os = "linux"))]
+        Some("dashboard") => dashboard::run_cli(&args.collect::<Vec<_>>()),
+        #[cfg(any(windows, target_os = "linux"))]
+        Some(command @ ("settings" | "about")) => {
+            if let Some(argument) = args.next() {
+                return Err(format!("Unexpected argument for {command}: {argument}").into());
+            }
+            let page = if command == "settings" {
+                dashboard::Page::Settings
+            } else {
+                dashboard::Page::About
+            };
+            dashboard::open_local_window(page)
+        }
+        #[cfg(all(any(windows, target_os = "linux"), feature = "ui-preview"))]
+        Some("ui-preview") => dashboard::run_preview(&args.collect::<Vec<_>>()),
+        #[cfg(all(windows, not(feature = "ui-preview")))]
+        Some("ui-preview") => {
+            Err("Build with the ui-preview feature or run scripts/ui-preview.ps1".into())
+        }
         #[cfg(all(windows, feature = "self-update"))]
         Some("--apply-update") => update::apply_update_cli(&args.collect::<Vec<_>>()),
         #[cfg(all(windows, feature = "self-update"))]
@@ -264,33 +289,26 @@ fn run_tray() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[cfg(windows)]
-fn run_dashboard_cli(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
-    if args.iter().any(|argument| argument == "--settings") {
-        let _shutdown_event = DashboardSettingsShutdownEvent::create()?;
-        let activation_event = DashboardSettingsActivationEvent::create()?;
-        let _single_instance =
-            SingleInstance::acquire_named(dashboard::settings_instance_mutex_name())?;
-        if !_single_instance.is_first() {
-            activation_event.signal()?;
-            return Ok(());
-        }
-        _shutdown_event.reset()?;
-        return dashboard::run_cli(args);
+fn run_local_dashboard(
+    page: dashboard::Page,
+    open_window: impl FnOnce() -> Result<(), Box<dyn std::error::Error>>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let shutdown_event = DashboardShutdownEvent::create()?;
+    let activation_event = DashboardActivationEvent::create(DASHBOARD_ACTIVATION_EVENT)?;
+    let settings_event = DashboardActivationEvent::create(DASHBOARD_SETTINGS_ACTIVATION_EVENT)?;
+    let about_event = DashboardActivationEvent::create(DASHBOARD_ABOUT_ACTIVATION_EVENT)?;
+    let single_instance = SingleInstance::acquire_named(DASHBOARD_INSTANCE_MUTEX)?;
+    if !single_instance.is_first() {
+        let event = match page {
+            dashboard::Page::Settings => &settings_event,
+            dashboard::Page::About => &about_event,
+            _ => &activation_event,
+        };
+        event.signal()?;
+        return Ok(());
     }
-
-    if args.iter().any(|argument| argument == "--window") {
-        let _shutdown_event = DashboardShutdownEvent::create()?;
-        let activation_event = DashboardActivationEvent::create()?;
-        let _single_instance = SingleInstance::acquire_named(DASHBOARD_INSTANCE_MUTEX)?;
-        if !_single_instance.is_first() {
-            activation_event.signal()?;
-            return Ok(());
-        }
-        _shutdown_event.reset()?;
-        return dashboard::run_cli(args);
-    }
-
-    dashboard::run_cli(args)
+    shutdown_event.reset()?;
+    open_window()
 }
 
 #[cfg(windows)]
@@ -306,7 +324,7 @@ const DASHBOARD_SHUTDOWN_EVENT: &str = "Local\\VoltyDashboardShutdown";
 const DASHBOARD_SETTINGS_ACTIVATION_EVENT: &str = "Local\\VoltySettingsActivate";
 
 #[cfg(windows)]
-const DASHBOARD_SETTINGS_SHUTDOWN_EVENT: &str = "Local\\VoltySettingsShutdown";
+const DASHBOARD_ABOUT_ACTIVATION_EVENT: &str = "Local\\VoltyAboutActivate";
 
 #[cfg(windows)]
 pub(crate) struct DashboardShutdownEvent(windows_sys::Win32::Foundation::HANDLE);
@@ -360,131 +378,14 @@ impl Drop for DashboardShutdownEvent {
 }
 
 #[cfg(windows)]
-pub(crate) struct DashboardSettingsShutdownEvent(windows_sys::Win32::Foundation::HANDLE);
-
-#[cfg(windows)]
-impl DashboardSettingsShutdownEvent {
-    pub(crate) fn create() -> std::io::Result<Self> {
-        use windows_sys::Win32::System::Threading::CreateEventW;
-
-        let name = crate::win32::to_wide(DASHBOARD_SETTINGS_SHUTDOWN_EVENT);
-        // SAFETY: name is NUL-terminated and the null security attributes request default access.
-        let handle = unsafe { CreateEventW(std::ptr::null(), 0, 0, name.as_ptr()) };
-        if handle.is_null() {
-            return Err(std::io::Error::last_os_error());
-        }
-        Ok(Self(handle))
-    }
-
-    pub(crate) fn signal(&self) -> std::io::Result<()> {
-        use windows_sys::Win32::System::Threading::SetEvent;
-
-        // SAFETY: this wrapper owns the valid event handle returned by CreateEventW.
-        if unsafe { SetEvent(self.0) } == 0 {
-            return Err(std::io::Error::last_os_error());
-        }
-        Ok(())
-    }
-
-    pub(crate) fn reset(&self) -> std::io::Result<()> {
-        use windows_sys::Win32::System::Threading::ResetEvent;
-
-        // SAFETY: this wrapper owns the valid event handle returned by CreateEventW.
-        if unsafe { ResetEvent(self.0) } == 0 {
-            return Err(std::io::Error::last_os_error());
-        }
-        Ok(())
-    }
-}
-
-#[cfg(windows)]
-impl Drop for DashboardSettingsShutdownEvent {
-    fn drop(&mut self) {
-        // SAFETY: this wrapper uniquely owns the valid event handle returned by CreateEventW.
-        if unsafe { windows_sys::Win32::Foundation::CloseHandle(self.0) } == 0 {
-            eprintln!(
-                "Volty could not close its Settings shutdown event: {}",
-                std::io::Error::last_os_error()
-            );
-        }
-    }
-}
-
-#[cfg(windows)]
-struct DashboardSettingsActivationEvent(windows_sys::Win32::Foundation::HANDLE);
-
-#[cfg(windows)]
-impl DashboardSettingsActivationEvent {
-    fn create() -> std::io::Result<Self> {
-        use windows_sys::Win32::System::Threading::CreateEventW;
-
-        let name = crate::win32::to_wide(DASHBOARD_SETTINGS_ACTIVATION_EVENT);
-        // SAFETY: name is NUL-terminated and the null security attributes request default access.
-        let handle = unsafe { CreateEventW(std::ptr::null(), 0, 0, name.as_ptr()) };
-        if handle.is_null() {
-            return Err(std::io::Error::last_os_error());
-        }
-        Ok(Self(handle))
-    }
-
-    fn signal(&self) -> std::io::Result<()> {
-        use windows_sys::Win32::System::Threading::SetEvent;
-        use windows_sys::Win32::UI::WindowsAndMessaging::{
-            AllowSetForegroundWindow, FindWindowW, GetWindowThreadProcessId, SetForegroundWindow,
-            ShowWindow, SW_RESTORE,
-        };
-
-        let title = crate::win32::to_wide("Volty Settings");
-        // SAFETY: title is NUL-terminated; a null class name searches by title.
-        let window = unsafe { FindWindowW(std::ptr::null(), title.as_ptr()) };
-        if !window.is_null() {
-            // SAFETY: window is the live HWND returned by FindWindowW.
-            unsafe { ShowWindow(window, SW_RESTORE) };
-            let mut process_id = 0;
-            // SAFETY: window is the live HWND returned by FindWindowW.
-            unsafe { GetWindowThreadProcessId(window, &mut process_id) };
-            if process_id != 0 {
-                // SAFETY: the target PID belongs to the Settings window found above.
-                if unsafe { AllowSetForegroundWindow(process_id) } == 0 {
-                    eprintln!("Windows did not grant foreground permission to Settings");
-                }
-            }
-            // SAFETY: window is the live HWND returned by FindWindowW.
-            if unsafe { SetForegroundWindow(window) } == 0 {
-                eprintln!("Windows did not allow Settings to become the foreground window");
-            }
-        }
-
-        // SAFETY: this wrapper owns the valid event handle returned by CreateEventW.
-        if unsafe { SetEvent(self.0) } == 0 {
-            return Err(std::io::Error::last_os_error());
-        }
-        Ok(())
-    }
-}
-
-#[cfg(windows)]
-impl Drop for DashboardSettingsActivationEvent {
-    fn drop(&mut self) {
-        // SAFETY: this wrapper uniquely owns the valid event handle returned by CreateEventW.
-        if unsafe { windows_sys::Win32::Foundation::CloseHandle(self.0) } == 0 {
-            eprintln!(
-                "Volty could not close its Settings activation event: {}",
-                std::io::Error::last_os_error()
-            );
-        }
-    }
-}
-
-#[cfg(windows)]
 struct DashboardActivationEvent(windows_sys::Win32::Foundation::HANDLE);
 
 #[cfg(windows)]
 impl DashboardActivationEvent {
-    fn create() -> std::io::Result<Self> {
+    fn create(name: &str) -> std::io::Result<Self> {
         use windows_sys::Win32::System::Threading::CreateEventW;
 
-        let name = crate::win32::to_wide(DASHBOARD_ACTIVATION_EVENT);
+        let name = crate::win32::to_wide(name);
         // SAFETY: name is NUL-terminated and the null security attributes request default access.
         let handle = unsafe { CreateEventW(std::ptr::null(), 0, 0, name.as_ptr()) };
         if handle.is_null() {
@@ -500,7 +401,7 @@ impl DashboardActivationEvent {
             ShowWindow, SW_RESTORE,
         };
 
-        let title = crate::win32::to_wide("Volty Dashboard");
+        let title = crate::win32::to_wide(dashboard::WINDOW_TITLE);
         // SAFETY: title is a NUL-terminated string; a null class name searches by title.
         let window = unsafe { FindWindowW(std::ptr::null(), title.as_ptr()) };
         if !window.is_null() {

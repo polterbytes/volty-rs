@@ -8,16 +8,16 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
-#[cfg(any(windows, test))]
-use rusqlite::{types::Type, Row};
+use rusqlite::{
+    params, types::Type, Connection, OpenFlags, OptionalExtension, Row, TransactionBehavior,
+};
 
 use crate::capture::unix_to_rfc3339;
 use volty_battery::{BatteryStatus, DeviceId, DeviceLabel};
 
 const DEFAULT_DAYS: u32 = 7;
 const RETENTION_SECONDS: i64 = 30 * 86_400;
-const SAMPLE_INTERVAL_SECONDS: i64 = 5 * 60;
+const SAMPLE_INTERVAL_SECONDS: i64 = 5;
 const EMPTY_MESSAGE: &str = "No battery history recorded yet.";
 
 const HISTORY_USAGE: &str =
@@ -64,13 +64,18 @@ impl HistorySample {
 #[cfg(target_os = "linux")]
 pub(crate) fn record_readings(
     readings: &[volty_battery::SourceReading],
+    state: &crate::state::DeviceState,
 ) -> Result<(), Box<dyn Error>> {
     if readings.is_empty() {
         return Ok(());
     }
+    let preferences = state.history_recording_preferences()?;
     let mut store = HistoryStore::open_local()?;
     let recorded_at = unix_now()?;
     for reading in readings {
+        if preferences.get(reading.id.as_str()) == Some(&false) {
+            continue;
+        }
         store.record(&HistorySample::from_reading(
             &reading.id,
             &reading.label,
@@ -98,7 +103,6 @@ pub struct HistorySummary {
 }
 
 /// A device represented by one or more samples in the history database.
-#[cfg(any(windows, test))]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct HistoryInventoryEntry {
     pub(crate) identity: String,
@@ -108,7 +112,6 @@ pub(crate) struct HistoryInventoryEntry {
 }
 
 /// Counts returned after deleting one or more devices' history.
-#[cfg(any(windows, test))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct HistoryDeletion {
     pub(crate) samples: u64,
@@ -116,12 +119,40 @@ pub(crate) struct HistoryDeletion {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[cfg(any(windows, test))]
 pub(crate) struct HistoryRangePreview {
     pub(crate) samples: u64,
     pub(crate) devices: u64,
     pub(crate) first_at: Option<i64>,
     pub(crate) last_at: Option<i64>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum HistoryCleanup {
+    OlderThan,
+    InactiveDevices,
+}
+
+impl HistoryCleanup {
+    fn predicate(self) -> &'static str {
+        match self {
+            Self::OlderThan => "recorded_at < ?1 AND (?2 IS NULL OR identity = ?2)",
+            Self::InactiveDevices => {
+                "identity IN (
+                SELECT identity FROM samples WHERE (?2 IS NULL OR identity = ?2)
+                GROUP BY identity HAVING MAX(recorded_at) < ?1
+            )"
+            }
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct CleanupDevice {
+    pub(crate) identity: String,
+    pub(crate) name: String,
+    pub(crate) samples: u64,
+    first_at: i64,
+    last_at: i64,
 }
 
 pub struct HistoryStore {
@@ -180,6 +211,20 @@ impl HistoryStore {
         }
         #[cfg(windows)]
         Ok(crate::state::local_state_path()?.with_file_name("battery-history.sqlite3"))
+    }
+
+    pub(crate) fn open_read_only(path: &Path) -> Result<Self, Box<dyn Error>> {
+        Self::open_existing(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+    }
+
+    pub(crate) fn open_for_edit(path: &Path) -> Result<Self, Box<dyn Error>> {
+        Self::open_existing(path, OpenFlags::SQLITE_OPEN_READ_WRITE)
+    }
+
+    fn open_existing(path: &Path, flags: OpenFlags) -> Result<Self, Box<dyn Error>> {
+        let connection = Connection::open_with_flags(path, flags)?;
+        connection.busy_timeout(Duration::from_secs(2))?;
+        Ok(Self { connection })
     }
 
     /// Stores a reading unless the latest sample for the identity has the same
@@ -273,7 +318,6 @@ impl HistoryStore {
     }
 }
 
-#[cfg(any(windows, test))]
 impl HistoryStore {
     /// Lists exact identities represented in history, including each device's
     /// latest recorded name and last sample time.
@@ -334,123 +378,72 @@ impl HistoryStore {
             .map_err(Into::into)
     }
 
-    /// Returns counts for samples older than a cutoff, optionally restricted
-    /// to one exact identity.
-    pub(crate) fn preview_older_than(
+    pub(crate) fn preview_cleanup(
         &self,
+        kind: HistoryCleanup,
         cutoff: i64,
         identity: Option<&str>,
-    ) -> Result<HistoryDeletion, Box<dyn Error>> {
-        self.count_matching(
-            "recorded_at < ?1 AND (?2 IS NULL OR identity = ?2)",
-            cutoff,
-            identity,
-        )
+    ) -> Result<Vec<CleanupDevice>, Box<dyn Error>> {
+        Self::cleanup_devices(&self.connection, kind, cutoff, identity)
     }
 
-    /// Returns counts for identities whose most recent sample predates a
-    /// cutoff, optionally restricted to one exact identity.
-    pub(crate) fn preview_inactive(
-        &self,
+    fn cleanup_devices(
+        connection: &Connection,
+        kind: HistoryCleanup,
         cutoff: i64,
         identity: Option<&str>,
+    ) -> Result<Vec<CleanupDevice>, Box<dyn Error>> {
+        let predicate = kind.predicate();
+        // SQLite takes the name from a row with the maximum recorded_at.
+        let mut statement = connection.prepare(&format!(
+            "SELECT identity, name, COUNT(*), MIN(recorded_at), MAX(recorded_at)
+             FROM samples WHERE {predicate} GROUP BY identity ORDER BY identity"
+        ))?;
+        let devices = statement.query_map(params![cutoff, identity], |row| {
+            Ok(CleanupDevice {
+                identity: row.get(0)?,
+                name: row.get(1)?,
+                samples: Self::read_count(row, 2)?,
+                first_at: row.get(3)?,
+                last_at: row.get(4)?,
+            })
+        })?;
+        Ok(devices.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    pub(crate) fn delete_cleanup(
+        &mut self,
+        kind: HistoryCleanup,
+        cutoff: i64,
+        identity: Option<&str>,
+        expected: &[CleanupDevice],
     ) -> Result<HistoryDeletion, Box<dyn Error>> {
-        self.connection
-            .query_row(
-                "SELECT COUNT(*), COALESCE(SUM(sample_count), 0)
-                 FROM (
-                     SELECT identity, COUNT(*) AS sample_count
-                     FROM samples
-                     WHERE (?2 IS NULL OR identity = ?2)
-                     GROUP BY identity
-                     HAVING MAX(recorded_at) < ?1
-                 )",
-                params![cutoff, identity],
-                |row| {
-                    Ok(HistoryDeletion {
-                        devices: Self::read_count(row, 0)?,
-                        samples: Self::read_count(row, 1)?,
-                    })
-                },
+        let transaction = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let actual = Self::cleanup_devices(&transaction, kind, cutoff, identity)?;
+        if actual != expected {
+            return Err(io::Error::other(
+                "History changed after the preview. Review the updated scope before deleting.",
             )
-            .map_err(Into::into)
-    }
-
-    /// Deletes samples older than a cutoff, optionally for one exact identity.
-    pub(crate) fn delete_older_than(
-        &mut self,
-        cutoff: i64,
-        identity: Option<&str>,
-    ) -> Result<HistoryDeletion, Box<dyn Error>> {
-        let transaction = self
-            .connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let counts = transaction.query_row(
-            "SELECT COUNT(*), COUNT(DISTINCT identity)
-             FROM samples
-             WHERE recorded_at < ?1 AND (?2 IS NULL OR identity = ?2)",
-            params![cutoff, identity],
-            |row| {
-                Ok(HistoryDeletion {
-                    samples: Self::read_count(row, 0)?,
-                    devices: Self::read_count(row, 1)?,
-                })
-            },
-        )?;
+            .into());
+        }
+        let predicate = kind.predicate();
         transaction.execute(
-            "DELETE FROM samples
-             WHERE recorded_at < ?1 AND (?2 IS NULL OR identity = ?2)",
+            &format!("DELETE FROM samples WHERE {predicate}"),
             params![cutoff, identity],
         )?;
         transaction.commit()?;
-        Ok(counts)
+        Ok(HistoryDeletion {
+            samples: actual.iter().map(|device| device.samples).sum(),
+            devices: actual.len() as u64,
+        })
     }
-
-    /// Deletes all samples for devices whose latest sample predates a cutoff.
-    pub(crate) fn delete_inactive(
-        &mut self,
-        cutoff: i64,
-        identity: Option<&str>,
-    ) -> Result<HistoryDeletion, Box<dyn Error>> {
-        let transaction = self
-            .connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let counts = transaction.query_row(
-            "SELECT COUNT(*), COALESCE(SUM(sample_count), 0)
-             FROM (
-                 SELECT identity, COUNT(*) AS sample_count
-                 FROM samples
-                 WHERE (?2 IS NULL OR identity = ?2)
-                 GROUP BY identity
-                 HAVING MAX(recorded_at) < ?1
-             )",
-            params![cutoff, identity],
-            |row| {
-                Ok(HistoryDeletion {
-                    devices: Self::read_count(row, 0)?,
-                    samples: Self::read_count(row, 1)?,
-                })
-            },
-        )?;
-        transaction.execute(
-            "DELETE FROM samples
-             WHERE identity IN (
-                 SELECT identity
-                 FROM samples
-                 WHERE (?2 IS NULL OR identity = ?2)
-                 GROUP BY identity
-                 HAVING MAX(recorded_at) < ?1
-             )",
-            params![cutoff, identity],
-        )?;
-        transaction.commit()?;
-        Ok(counts)
-    }
-
     /// Deletes history for one exact stable identity.
     pub(crate) fn delete_identity(
         &mut self,
         identity: &str,
+        expected: HistoryDeletion,
     ) -> Result<HistoryDeletion, Box<dyn Error>> {
         if identity.is_empty() {
             return Err(io::Error::new(
@@ -474,30 +467,10 @@ impl HistoryStore {
                 })
             },
         )?;
+        check_cleanup_scope(counts, expected)?;
         transaction.execute("DELETE FROM samples WHERE identity = ?1", [identity])?;
         transaction.commit()?;
         Ok(counts)
-    }
-
-    fn count_matching(
-        &self,
-        condition: &str,
-        cutoff: i64,
-        identity: Option<&str>,
-    ) -> Result<HistoryDeletion, Box<dyn Error>> {
-        let sql = format!(
-            "SELECT COUNT(*), COUNT(DISTINCT identity)
-             FROM samples
-             WHERE {condition}"
-        );
-        self.connection
-            .query_row(&sql, params![cutoff, identity], |row| {
-                Ok(HistoryDeletion {
-                    samples: Self::read_count(row, 0)?,
-                    devices: Self::read_count(row, 1)?,
-                })
-            })
-            .map_err(Into::into)
     }
 
     fn read_count(row: &Row<'_>, column: usize) -> rusqlite::Result<u64> {
@@ -612,6 +585,18 @@ fn retention_cutoff() -> Result<i64, Box<dyn Error>> {
 
 fn window_start(days: u32) -> Result<i64, Box<dyn Error>> {
     Ok(unix_now()?.saturating_sub(i64::from(days).saturating_mul(86_400)))
+}
+
+pub(crate) fn check_cleanup_scope(
+    actual: HistoryDeletion,
+    expected: HistoryDeletion,
+) -> io::Result<()> {
+    if actual != expected {
+        return Err(io::Error::other(
+            "History changed after the preview. Review the updated scope before deleting.",
+        ));
+    }
+    Ok(())
 }
 
 pub(crate) fn unix_now() -> Result<i64, Box<dyn Error>> {
@@ -982,27 +967,54 @@ mod tests {
             HistoryRangePreview::default()
         );
 
+        let cutoff = now - 10 * 86_400;
+        let identity = Some("hid:keyboard#1");
         let older = store
-            .preview_older_than(now - 10 * 86_400, Some("hid:keyboard#1"))
+            .preview_cleanup(HistoryCleanup::OlderThan, cutoff, identity)
             .unwrap();
-        assert_eq!(older.samples, 1);
-        assert_eq!(older.devices, 1);
+        assert_eq!(older.len(), 1);
+        assert_eq!(older[0].samples, 1);
+        assert!(store
+            .delete_cleanup(HistoryCleanup::OlderThan, cutoff, identity, &[])
+            .is_err());
+
+        let inactive = store
+            .preview_cleanup(HistoryCleanup::InactiveDevices, cutoff, None)
+            .unwrap();
+        assert_eq!(inactive.len(), 1);
+        assert_eq!(inactive[0].samples, 1);
+        assert_ne!(older[0].identity, inactive[0].identity);
+        // The totals match, but the confirmed scope covers a different device.
+        assert!(store
+            .delete_cleanup(HistoryCleanup::InactiveDevices, cutoff, None, &older)
+            .is_err());
         assert_eq!(
             store
-                .delete_older_than(now - 10 * 86_400, Some("hid:keyboard#1"))
+                .delete_cleanup(HistoryCleanup::OlderThan, cutoff, identity, &older)
                 .unwrap(),
-            older
+            HistoryDeletion {
+                samples: 1,
+                devices: 1
+            }
         );
-
-        let inactive = store.preview_inactive(now - 10 * 86_400, None).unwrap();
-        assert_eq!(inactive.samples, 1);
-        assert_eq!(inactive.devices, 1);
         assert_eq!(
-            store.delete_inactive(now - 10 * 86_400, None).unwrap(),
-            inactive
+            store
+                .delete_cleanup(HistoryCleanup::InactiveDevices, cutoff, None, &inactive)
+                .unwrap(),
+            HistoryDeletion {
+                samples: 1,
+                devices: 1
+            }
         );
-
-        let exact = store.delete_identity("hid:keyboard#10").unwrap();
+        let exact = store
+            .delete_identity(
+                "hid:keyboard#10",
+                HistoryDeletion {
+                    samples: 1,
+                    devices: 1,
+                },
+            )
+            .unwrap();
         assert_eq!(exact.samples, 1);
         assert_eq!(exact.devices, 1);
         assert_eq!(

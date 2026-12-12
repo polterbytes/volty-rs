@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/icon.png" alt="Volty logo" width="96">
+  <img src="crates/volty-tray/assets/volty-icon.svg" alt="Volty logo" width="96">
 </p>
 
 <h1 align="center">Volty</h1>
@@ -32,7 +32,7 @@ or you can pin the device you care about most.
 
 The native Windows tray app is optimized to stay small. Volty 0.17.0 used
 **about 4 MiB of private RAM** in the tray on one Windows PC. The history
-dashboard loads WebView2 on demand, and its processes exit when you close it.
+dashboard runs in a separate native process that exits when you close it.
 See the [memory measurements](docs/diagnostics.md#memory-footprint).
 
 - **Hover** over the tray icon for each device’s charge and estimated time remaining, when available.
@@ -63,7 +63,7 @@ The WinGet community package is [pending approval](https://github.com/microsoft/
 
 ### Linux beta
 
-The Linux desktop beta targets Ubuntu 24.04 LTS on amd64. Run `volty status`
+The Linux desktop beta targets Ubuntu 24.04 LTS on amd64. Use `volty dashboard` for native history and device management on Wayland or X11. Run `volty status`
 to check which devices report a battery on your system, or `volty tray` to
 start recording history and receiving alerts. See the
 [Linux installation instructions](docs/installation.md#ubuntu-2404-lts).
