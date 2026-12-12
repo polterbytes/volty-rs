@@ -563,6 +563,23 @@ impl Render for Dashboard {
                     .tab_stop(false),
             );
         let scale = window.scale_factor();
+        let title_drag = div()
+            .id("title-bar-drag")
+            .flex_1()
+            .min_w(px(48.))
+            .h_full()
+            .window_control_area(WindowControlArea::Drag);
+        #[cfg(target_os = "linux")]
+        let title_drag = title_drag.on_mouse_down(
+            gpui::MouseButton::Left,
+            cx.listener(|_, event: &gpui::MouseDownEvent, window, _| {
+                if event.click_count > 1 {
+                    window.zoom_window();
+                } else {
+                    window.start_window_move();
+                }
+            }),
+        );
         let header = div()
             .flex()
             .flex_none()
@@ -641,25 +658,14 @@ impl Render for Dashboard {
                     }),
                 )
             })
-            .child(
-                div()
-                    .id("title-bar-drag")
-                    .flex_1()
-                    .min_w(px(48.))
-                    .h_full()
-                    .window_control_area(WindowControlArea::Drag),
-            )
+            .child(title_drag)
             .children(
                 [
-                    ("minimize", "\u{e921}", WindowControlArea::Min),
-                    if window.is_maximized() {
-                        ("restore", "\u{e923}", WindowControlArea::Max)
-                    } else {
-                        ("maximize", "\u{e922}", WindowControlArea::Max)
-                    },
-                    ("close", "\u{e8bb}", WindowControlArea::Close),
+                    ("minimize", WindowControlArea::Min),
+                    ("maximize", WindowControlArea::Max),
+                    ("close", WindowControlArea::Close),
                 ]
-                .map(|(id, glyph, area)| window_control(id, glyph, area, palette)),
+                .map(|(id, area)| window_control(id, area, palette, window.is_maximized(), cx)),
             );
         #[cfg(feature = "ui-preview")]
         if self.fixture.as_ref().is_some_and(|f| f.typography) {
@@ -727,12 +733,18 @@ impl Render for Dashboard {
 
 fn window_control(
     id: &'static str,
-    glyph: &'static str,
     area: WindowControlArea,
     palette: Colors,
+    maximized: bool,
+    _cx: &mut Context<Dashboard>,
 ) -> impl IntoElement {
+    let id = if area == WindowControlArea::Max && maximized {
+        "restore"
+    } else {
+        id
+    };
     let close = area == WindowControlArea::Close;
-    div()
+    let control = div()
         .id(id)
         .window_control_area(area)
         .flex()
@@ -741,23 +753,119 @@ fn window_control(
         .justify_center()
         .w(px(46.))
         .h_full()
-        .font_family("Segoe MDL2 Assets")
+        .text_color(palette.text)
         .text_size(px(10.))
         .hover(move |style| {
             if close {
-                style.bg(rgb(0xc42b1c)).text_color(rgb(0xffffff))
+                #[cfg(target_os = "linux")]
+                {
+                    style.bg(if palette.dark {
+                        rgb(0x9a2637)
+                    } else {
+                        rgb(0xff99a4)
+                    })
+                }
+                #[cfg(not(target_os = "linux"))]
+                {
+                    style.bg(rgb(0xc42b1c)).text_color(rgb(0xffffff))
+                }
             } else {
                 style.bg(palette.raised)
             }
         })
         .active(move |style| {
             if close {
-                style.bg(rgb(0xa61e14)).text_color(rgb(0xffffff))
+                #[cfg(target_os = "linux")]
+                {
+                    style.bg(if palette.dark {
+                        rgb(0x74202e)
+                    } else {
+                        rgb(0xf07d8a)
+                    })
+                }
+                #[cfg(not(target_os = "linux"))]
+                {
+                    style.bg(rgb(0xa61e14)).text_color(rgb(0xffffff))
+                }
             } else {
                 style.bg(palette.raised.blend(palette.text.opacity(0.10)))
             }
-        })
-        .child(glyph)
+        });
+    let control = control.child(window_control_icon(area, maximized, palette));
+    #[cfg(target_os = "linux")]
+    let control = control.on_click(_cx.listener(move |this, _, window, cx| match area {
+        WindowControlArea::Min => window.minimize_window(),
+        WindowControlArea::Max => window.zoom_window(),
+        WindowControlArea::Close => {
+            if this.can_close(window, cx) {
+                window.remove_window();
+            }
+        }
+        WindowControlArea::Drag => {}
+    }));
+    control
+}
+
+fn window_control_icon(
+    area: WindowControlArea,
+    maximized: bool,
+    _palette: Colors,
+) -> impl IntoElement {
+    #[cfg(target_os = "linux")]
+    {
+        let ink = _palette.text;
+        match area {
+            WindowControlArea::Min => div().w(px(10.)).h(px(1.)).bg(ink),
+            WindowControlArea::Max if maximized => div()
+                .relative()
+                .w(px(12.))
+                .h(px(12.))
+                .child(
+                    div()
+                        .absolute()
+                        .top(px(1.))
+                        .left(px(1.))
+                        .w(px(8.))
+                        .h(px(8.))
+                        .border(BORDER_WIDTH)
+                        .border_color(ink),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .bottom(px(1.))
+                        .right(px(1.))
+                        .w(px(8.))
+                        .h(px(8.))
+                        .border(BORDER_WIDTH)
+                        .border_color(ink),
+                ),
+            WindowControlArea::Max => div()
+                .w(px(11.))
+                .h(px(11.))
+                .border(BORDER_WIDTH)
+                .border_color(ink),
+            WindowControlArea::Close => div()
+                .text_size(px(18.))
+                .font_weight(gpui::FontWeight::LIGHT)
+                .child("×"),
+            WindowControlArea::Drag => div(),
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let glyph = match area {
+            WindowControlArea::Min => "\u{e921}",
+            WindowControlArea::Max if maximized => "\u{e923}",
+            WindowControlArea::Max => "\u{e922}",
+            WindowControlArea::Close => "\u{e8bb}",
+            WindowControlArea::Drag => "",
+        };
+        div()
+            .font_family("Segoe MDL2 Assets")
+            .text_size(px(10.))
+            .child(glyph)
+    }
 }
 
 fn left_accent(color: Hsla) -> Div {
