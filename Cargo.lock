@@ -2210,8 +2210,7 @@ dependencies = [
 [[package]]
 name = "gpui"
 version = "0.2.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "979b45cfa6ec723b6f42330915a1b3769b930d02b2d505f9697f8ca602bee707"
+source = "git+https://github.com/polterbytes/gpui.git?rev=b87ba682c2b14a5b92ebfbcf29757ce08e6b5da8#b87ba682c2b14a5b92ebfbcf29757ce08e6b5da8"
 dependencies = [
  "anyhow",
  "as-raw-xcb-connection",
