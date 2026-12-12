@@ -25,7 +25,7 @@
 
   <Properties>
     <DisplayName>volty-rs</DisplayName>
-    <PublisherDisplayName>philipp.polterauer</PublisherDisplayName>
+    <PublisherDisplayName>Polterbytes</PublisherDisplayName>
     <Logo>Assets\StoreLogo.png</Logo>
     <Description>See supported device battery levels right in the Windows system tray.</Description>
   </Properties>
