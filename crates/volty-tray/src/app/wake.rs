@@ -15,8 +15,8 @@ use windows_sys::Win32::{
         Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
         WindowsAndMessaging::{
             MsgWaitForMultipleObjects, DBT_DEVNODES_CHANGED, PBT_APMRESUMEAUTOMATIC, QS_ALLINPUT,
-            WM_DEVICECHANGE, WM_NCDESTROY, WM_POWERBROADCAST, WM_SETTINGCHANGE, WM_SYSCOLORCHANGE,
-            WM_THEMECHANGED,
+            PostQuitMessage, WM_DEVICECHANGE, WM_ENDSESSION, WM_NCDESTROY, WM_POWERBROADCAST,
+            WM_QUERYENDSESSION, WM_SETTINGCHANGE, WM_SYSCOLORCHANGE, WM_THEMECHANGED,
         },
     },
 };
@@ -45,6 +45,21 @@ pub(super) fn listen_to_system(window: HWND) -> io::Result<()> {
     Ok(())
 }
 
+/// Lets package deployment close Volty to release its files and restart it afterward.
+pub(super) fn register_package_restart() -> io::Result<()> {
+    if !crate::win32::has_package_identity() {
+        return Ok(());
+    }
+    let status = unsafe {
+        windows_sys::Win32::System::Recovery::RegisterApplicationRestart(std::ptr::null(), 0)
+    };
+    if status >= 0 {
+        Ok(())
+    } else {
+        Err(io::Error::from_raw_os_error(status))
+    }
+}
+
 pub(super) fn take_system_events() -> u8 {
     SYSTEM_EVENTS.swap(0, Ordering::AcqRel)
 }
@@ -58,6 +73,13 @@ unsafe extern "system" fn system_message(
     _: usize,
 ) -> isize {
     let event = match message {
+        WM_QUERYENDSESSION => return 1,
+        WM_ENDSESSION if wparam != 0 => {
+            // Restart Manager is replacing package files. Exit cleanly so the
+            // Store can commit the update, then honor our restart registration.
+            unsafe { PostQuitMessage(0) };
+            0
+        }
         WM_DEVICECHANGE if wparam == DBT_DEVNODES_CHANGED as usize => REDISCOVER,
         WM_POWERBROADCAST if wparam == PBT_APMRESUMEAUTOMATIC as usize => REDISCOVER,
         WM_SETTINGCHANGE | WM_SYSCOLORCHANGE | WM_THEMECHANGED => APPEARANCE,
