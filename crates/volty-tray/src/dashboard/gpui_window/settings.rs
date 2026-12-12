@@ -17,9 +17,9 @@ use crate::{
 
 use super::controls::{button_style, toggle};
 use super::{
-    button, caption, heading, panel, segment, segmented, snap_stroke_width,
+    button, caption, heading, section, segment, segmented, snap_stroke_width,
     tokens::{ACCENT_WIDTH, BORDER_WIDTH, CONTROL_RADIUS, SECTION_GAP},
-    typography, Colors, Dashboard, DashboardBackend, Heading, Page, SettingsPreview,
+    typography, Colors, Dashboard, DashboardBackend, Heading, Page,
 };
 use crate::dashboard::{
     management::SettingsData,
@@ -54,6 +54,7 @@ pub(super) struct State {
     saving: bool,
     testing: bool,
     prompting: bool,
+    #[cfg(feature = "ui-preview")]
     invalid_fixture: bool,
     after_save: Option<Destination>,
     icon_preview: Option<(IconKey, [Option<Arc<RenderImage>>; 2])>,
@@ -89,8 +90,6 @@ impl State {
     pub(super) fn new(
         wake: impl Fn() + Send + 'static,
         backend: Arc<DashboardBackend>,
-        invalid_fixture: bool,
-        preview_section: Option<SettingsPreview>,
     ) -> io::Result<Self> {
         Ok(Self {
             worker: Worker::start(wake, backend)?,
@@ -104,18 +103,30 @@ impl State {
             saving: false,
             testing: false,
             prompting: false,
-            invalid_fixture,
+            #[cfg(feature = "ui-preview")]
+            invalid_fixture: false,
             after_save: None,
             icon_preview: None,
             icon_level: 52,
             scroll: ScrollHandle::new(),
-            category: match preview_section {
-                None => 0,
-                Some(SettingsPreview::Appearance) => 1,
-                Some(SettingsPreview::BatteryColors) => 2,
-                Some(SettingsPreview::Startup) => 3,
-            },
+            category: 0,
         })
+    }
+
+    #[cfg(feature = "ui-preview")]
+    pub(super) fn configure_preview(
+        &mut self,
+        invalid: bool,
+        section: Option<super::SettingsPreview>,
+    ) {
+        use super::SettingsPreview;
+        self.invalid_fixture = invalid;
+        self.category = match section {
+            None => 0,
+            Some(SettingsPreview::Appearance) => 1,
+            Some(SettingsPreview::BatteryColors) => 2,
+            Some(SettingsPreview::Startup) => 3,
+        };
     }
 
     pub(super) fn load(&mut self) {
@@ -124,6 +135,7 @@ impl State {
         }
     }
 
+    #[cfg(feature = "ui-preview")]
     pub(super) fn ready(&self) -> bool {
         self.loaded
     }
@@ -136,6 +148,7 @@ impl State {
         self.inventory = data.inventory;
         self.original = data.settings.map(Draft::new);
         self.reset(window, cx);
+        #[cfg(feature = "ui-preview")]
         if std::mem::take(&mut self.invalid_fixture) {
             if let Some(inputs) = &self.inputs {
                 inputs[0].update(cx, |input, cx| input.set_value("120", window, cx));
@@ -450,7 +463,8 @@ impl Dashboard {
             .edit(cx)
             .zip(self.settings.original.as_ref())
             .and_then(|(edit, original)| edit.update(original).err());
-        let notifications = panel(p)
+        let notifications = section()
+            .gap_4()
             .gap_1()
             .child(heading("Battery alerts", Heading::Section))
             .child(row("Low-battery notifications", p).child(
@@ -478,7 +492,8 @@ impl Dashboard {
                     },
                 )),
             ));
-        let appearance = panel(p)
+        let appearance = section()
+            .gap_4()
             .child(heading("Appearance & tray", Heading::Section))
             .child(options(
                 "App theme",
@@ -588,7 +603,8 @@ impl Dashboard {
                 ),
             )
             .child(row("Live tray preview", p).child(tray_preview(icons.clone())));
-        let colors = panel(p)
+        let colors = section()
+            .gap_4()
             .child(heading("Battery color map", Heading::Section))
             .when_some(edit.colors().ok(), |panel, map| {
                 panel
@@ -656,7 +672,8 @@ impl Dashboard {
                     })))
                     .child(tray_preview(icons.clone())),
             );
-        let startup = panel(p)
+        let startup = section()
+            .gap_4()
             .child(heading("Windows startup", Heading::Section))
             .child(
                 row("Start Volty on sign-in", p).child(
@@ -760,7 +777,8 @@ impl Dashboard {
             .flex_col()
             .gap_1()
             .p_3()
-            .w(px(155.))
+            .w(px(178.))
+            .bg(p.canvas)
             .flex_none()
             .border_r(rule_width)
             .border_color(p.border)
@@ -771,13 +789,13 @@ impl Dashboard {
                     .enumerate()
                     .map(|(index, title)| {
                         let active = category == index;
-                        let fill = if active { p.raised } else { p.canvas };
+                        let fill = if active { p.selected() } else { p.canvas };
                         let border = if active {
                             p.accent
                         } else {
                             p.border.opacity(0.)
                         };
-                        let text = if active { p.text } else { p.muted };
+                        let text = if active { p.accent } else { p.muted };
                         Button::new(("settings-category", index))
                             .custom(button_style(p, cx, fill, border, text))
                             .h(px(34.))
@@ -787,9 +805,12 @@ impl Dashboard {
                             .border_0()
                             .border_l(ACCENT_WIDTH)
                             .rounded(CONTROL_RADIUS)
-                            .rounded(px(6.))
                             .focus(move |style| style.border_color(p.accent))
-                            .child(caption(title, p).text_color(text))
+                            .child(
+                                caption(title, p)
+                                    .text_size(super::typography::BODY)
+                                    .text_color(text),
+                            )
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.settings.show_category(index);
                                 cx.notify();

@@ -15,7 +15,7 @@ param(
     [switch] $ClientArea,
     [string] $Screenshot,
     [string] $ScreenshotSet,
-    [ValidateSet('readings-expanded', 'readings-collapsed', 'chart-expanded')]
+    [ValidateSet('readings-expanded', 'readings-collapsed', 'chart-expanded', 'sparse-mouse')]
     [string] $HistoryState,
     [ValidateSet('appearance', 'battery-colors', 'startup')]
     [string] $SettingsSection

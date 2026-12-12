@@ -8,7 +8,6 @@ use gpui::{
     canvas, div, fill, point, prelude::*, px, quad, rgb, size, AppContext, Bounds, ContentMask,
     Context, FontWeight, Hsla, MouseButton, PathBuilder, Pixels, Point, TextRun, Window,
 };
-use gpui_component::IconName;
 
 use crate::dashboard::{
     model::{DashboardDevice, DashboardPoint, OFFLINE_AFTER_SECONDS},
@@ -16,7 +15,6 @@ use crate::dashboard::{
 };
 
 use super::super::{
-    controls::icon_button,
     physical_pixels::{snap_edge, snap_stroke_width},
     typography,
 };
@@ -29,7 +27,9 @@ const LEFT_INSET: f32 = 122.;
 const RIGHT_INSET: f32 = 156.;
 const LABEL_HEIGHT: f32 = 17.;
 const TOP_INSET: f32 = 7.;
-const READINGS_INSET: f32 = 9.;
+const CURSOR_WIDTH: f32 = 308.;
+const CURSOR_HEADER: f32 = 27.;
+const CURSOR_ROW: f32 = 18.;
 
 impl Dashboard {
     pub(super) fn plot_element(
@@ -47,19 +47,6 @@ impl Dashboard {
             projections,
         } = viewport;
         let state = &self.history;
-        let pinned = (|| {
-            if !state.preview_readings {
-                return None;
-            }
-            snapshot
-                .data
-                .devices
-                .iter()
-                .map(|device| device.last_at)
-                .max()
-                .map(|latest| latest.saturating_sub(3600))
-                .filter(|at| (range.start..=range.end).contains(at))
-        })();
         let plot = Plot {
             snapshot: Arc::clone(snapshot),
             visible: visible
@@ -95,9 +82,17 @@ impl Dashboard {
         let height = f32::from(viewport_size.height);
         let graph = if state.expanded {
             (height - 160.).max(360.)
-        } else if viewport_size.width < px(800.) {
+        } else if plot.solo() {
+            // Use the room otherwise taken by the comparison rows and compact device picker.
+            let reserved = if viewport_size.width < super::SIDEBAR_BREAKPOINT {
+                365.
+            } else {
+                430.
+            };
+            (height - reserved).clamp(135., 500.)
+        } else if viewport_size.width < super::SIDEBAR_BREAKPOINT {
             // Give the plot the vertical space recovered above it in compact History.
-            (height * 0.56 - 185.).clamp(113., (height * 0.37).max(113.)) + 16.
+            (height * 0.56 - 185.).clamp(113., (height * 0.37).max(113.))
         } else {
             (height * 0.37).clamp(175., 380.)
         };
@@ -106,28 +101,44 @@ impl Dashboard {
         } else {
             41. + visible.len() as f32 * 21.
         };
-        let being_selected = state.selecting;
-        let collapsed = state.hover_readings_collapsed;
+        let show_data = !state.hide_cursor_data;
+        #[cfg(feature = "ui-preview")]
+        let preview_cursor_offset = state.preview_cursor_offset;
         let plot = Rc::new(plot);
         let inspector = self
             .history
             .inspector
             .get_or_insert_with(|| {
-                cx.new(|_| Inspector {
-                    plot: plot.clone(),
-                    graph_height: graph,
-                    at: None,
-                    pinned,
-                    collapsed,
+                cx.new(|_| {
+                    let at = None;
+                    #[cfg(feature = "ui-preview")]
+                    let at = if let Some(offset) = preview_cursor_offset {
+                        snapshot
+                            .data
+                            .devices
+                            .iter()
+                            .map(|d| d.last_at)
+                            .max()
+                            .map(|latest| latest.saturating_sub(offset))
+                    } else {
+                        at
+                    };
+                    Inspector {
+                        plot: plot.clone(),
+                        graph_height: graph,
+                        at,
+                        show_data,
+                    }
                 })
             })
             .clone();
         inspector.update(cx, |inspector, _| {
             inspector.plot = plot.clone();
             inspector.graph_height = graph;
-            inspector.pinned = pinned;
+            inspector.show_data = show_data;
         });
         let leaving = inspector.clone();
+        let keyboard = inspector.clone();
         let cached = self.history.base_chart.as_ref().filter(|base| {
             let base = base.read(cx);
             base.graph_height == graph && base.plot.same_static_inputs(&plot)
@@ -151,7 +162,19 @@ impl Dashboard {
             .flex_none()
             .w_full()
             .h(px(graph + activity))
-            .when(being_selected, |view| view.cursor_crosshair())
+            .tab_index(0)
+            .cursor_crosshair()
+            .on_key_down(move |event, _, cx| {
+                let key = event.keystroke.key.as_str();
+                if !matches!(key, "left" | "right" | "home" | "end" | "escape") {
+                    return;
+                }
+                keyboard.update(cx, |hover, cx| {
+                    let at = hover.plot.cursor_step(hover.at, key);
+                    hover.set_cursor(at, cx);
+                });
+                cx.stop_propagation();
+            })
             .child(gpui::AnyView::from(base).cached(div().size_full().style().clone()))
             .child(inspector.clone())
             .on_mouse_move(
@@ -159,18 +182,33 @@ impl Dashboard {
                     let bounds = this.history.plot.get();
                     let at = (event.position.x >= bounds.left()
                         && event.position.x <= bounds.right())
-                    .then(|| time_at(range, bounds, event.position.x));
+                    .then(|| {
+                        let time = time_at(range, bounds, event.position.x);
+                        let plot = &inspector.read(cx).plot;
+                        if let [(i, _)] = plot.visible.as_slice() {
+                            return snap_cursor(
+                                plot.samples(&plot.snapshot.data.devices[*i], false),
+                                range,
+                                bounds,
+                                time,
+                            );
+                        }
+                        time
+                    });
                     if let Some(start) = this.history.drag_start.filter(|_| event.dragging()) {
                         let end = time_at(range, bounds, event.position.x).min(
                             this.snapshot
                                 .as_ref()
                                 .map_or(i64::MAX, |snapshot| snapshot.data.generated_at),
                         );
-                        this.history.selection = (start != end).then_some(TimeRange {
+                        let selection = (start != end).then_some(TimeRange {
                             start: start.min(end),
                             end: start.max(end),
                         });
-                        cx.notify();
+                        if this.history.selection != selection {
+                            this.history.selection = selection;
+                            cx.notify();
+                        }
                     }
                     inspector.update(cx, |hover, cx| hover.set_cursor(at, cx));
                 }),
@@ -198,22 +236,20 @@ impl Dashboard {
                         );
                         this.history.selection = None;
                         this.history.interval_readings = false;
+                        cx.notify();
                     }
-                    cx.notify();
                 }),
             )
             .on_mouse_up(
                 MouseButton::Left,
-                cx.listener(|this, _, _, cx| {
+                cx.listener(|this, _, _, _| {
                     this.history.drag_start = None;
-                    cx.notify();
                 }),
             )
             .on_mouse_up_out(
                 MouseButton::Left,
-                cx.listener(|this, _, _, cx| {
+                cx.listener(|this, _, _, _| {
                     this.history.drag_start = None;
-                    cx.notify();
                 }),
             )
             .on_scroll_wheel(
@@ -244,10 +280,11 @@ impl gpui::Render for BaseChart {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let plot = self.plot.clone();
         let height = self.graph_height;
+        let solo = plot.solo();
         let bounds = self.bounds.clone();
         canvas(
             move |area, _, _| {
-                let graph = chart_bounds(area, height);
+                let graph = chart_bounds(area, height, solo);
                 bounds.set(graph);
                 graph
             },
@@ -261,8 +298,7 @@ pub(super) struct Inspector {
     plot: Rc<Plot>,
     graph_height: f32,
     at: Option<i64>,
-    pinned: Option<i64>,
-    collapsed: bool,
+    show_data: bool,
 }
 
 impl Inspector {
@@ -275,58 +311,19 @@ impl Inspector {
 }
 
 impl gpui::Render for Inspector {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let at = self.pinned.or(self.at);
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let at = self.at;
         let plot = self.plot.clone();
-        let painted = plot.clone();
-        let p = plot.colors;
-        let collapsed = self.collapsed;
+        let show_data = self.show_data;
         let graph_height = self.graph_height;
-        div()
-            .absolute()
-            .inset_0()
-            .child(
-                canvas(
-                    move |area, _, _| chart_bounds(area, graph_height),
-                    move |area, graph, window, cx| {
-                        painted.paint_hover(area, graph, at, collapsed, window, cx)
-                    },
-                )
-                .size_full(),
-            )
-            .when(at.is_some() && !plot.visible.is_empty(), |view| {
-                view.child(
-                    div()
-                        .id("hover-readings-control")
-                        .absolute()
-                        .right(px(RIGHT_INSET + 6.))
-                        .top(px(TOP_INSET + READINGS_INSET + 3.))
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .child(
-                            icon_button(
-                                "toggle-hover-readings",
-                                if collapsed {
-                                    IconName::ChevronLeft
-                                } else {
-                                    IconName::ChevronRight
-                                },
-                                p,
-                                true,
-                                cx,
-                            )
-                            .size(px(24.))
-                            .tooltip(if collapsed {
-                                "Show chart inspector"
-                            } else {
-                                "Hide chart inspector"
-                            })
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.collapsed = !this.collapsed;
-                                cx.notify();
-                            })),
-                        ),
-                )
-            })
+        let solo = plot.solo();
+        canvas(
+            move |area, _, _| chart_bounds(area, graph_height, solo),
+            move |area, graph, window, cx| plot.paint_hover(area, graph, at, show_data, window, cx),
+        )
+        .absolute()
+        .inset_0()
+        .size_full()
     }
 }
 
@@ -360,11 +357,16 @@ struct Geometry {
     pixel_scale: f32,
     scale: (u8, u8),
     fit_levels: bool,
-    bridge_gaps: bool,
     projections: Vec<(usize, Projection)>,
-    paths: Vec<Option<gpui::Path<Pixels>>>,
-    fills: Vec<Option<gpui::Path<Pixels>>>,
+    traces: Vec<Trace>,
     labels: Vec<EndLabel>,
+}
+
+struct Trace {
+    stroke: Option<gpui::Path<Pixels>>,
+    fill: Option<gpui::Path<Pixels>>,
+    markers: Vec<(Point<Pixels>, bool)>,
+    gaps: Vec<(Point<Pixels>, Point<Pixels>)>,
 }
 
 struct EndLabel {
@@ -391,13 +393,30 @@ fn space_labels(labels: &mut [EndLabel], top: Pixels, bottom: Pixels) {
     }
 }
 
-fn chart_bounds(area: Bounds<Pixels>, height: f32) -> Bounds<Pixels> {
+fn chart_bounds(area: Bounds<Pixels>, height: f32, solo: bool) -> Bounds<Pixels> {
+    let (left, right) = if solo {
+        (50., 54.)
+    } else {
+        (LEFT_INSET, RIGHT_INSET)
+    };
     Bounds::new(
-        area.origin + point(px(LEFT_INSET), px(TOP_INSET)),
+        area.origin + point(px(left), px(TOP_INSET)),
         size(
-            (area.size.width - px(LEFT_INSET + RIGHT_INSET)).max(px(1.)),
+            (area.size.width - px(left + right)).max(px(1.)),
             px(height - 31.),
         ),
+    )
+}
+
+fn activity_row(activity_y: Pixels, row: usize) -> Pixels {
+    activity_y + px(22. + row as f32 * 21.)
+}
+
+fn activity_track(graph: Bounds<Pixels>, top: Pixels) -> Bounds<Pixels> {
+    let center = top + px(9.);
+    Bounds::new(
+        point(graph.left(), center - px(4.)),
+        size(graph.size.width, px(8.)),
     )
 }
 
@@ -412,6 +431,26 @@ fn battery_y(graph: Bounds<Pixels>, (low, high): (u8, u8), level: u8) -> Pixels 
 }
 
 impl Plot {
+    fn solo(&self) -> bool {
+        matches!(self.visible.as_slice(), [(i, _)] if self.focused.as_ref() == Some(&self.snapshot.data.devices[*i].identity))
+    }
+
+    fn cursor_step(&self, at: Option<i64>, key: &str) -> Option<i64> {
+        match key {
+            "home" => Some(self.range.start),
+            "end" => Some(self.range.end),
+            "escape" => None,
+            _ => {
+                let forward = key == "right";
+                let next = self.visible.iter().filter_map(|&(i, _)| {
+                    let samples = self.samples(&self.snapshot.data.devices[i], false);
+                    next_timestamp(samples, at, forward)
+                });
+                if forward { next.min() } else { next.max() }.or(at)
+            }
+        }
+    }
+
     fn projections(&self, device: usize) -> impl DoubleEndedIterator<Item = Projection> + '_ {
         let start = self.projections.partition_point(|(i, _)| *i < device);
         let end = self.projections.partition_point(|(i, _)| *i <= device);
@@ -457,7 +496,6 @@ impl Plot {
                 && cached.graph == graph
                 && cached.pixel_scale == pixel_scale
                 && cached.fit_levels == self.fit_levels
-                && cached.bridge_gaps == self.bridge_gaps
                 && cached.projections == self.projections
         }) {
             return std::cell::Ref::map(current, |cache| cache.as_ref().unwrap());
@@ -491,94 +529,74 @@ impl Plot {
                 );
             }
         }
-        let paths = self
+        let traces = self
             .visible
             .iter()
             .map(|&(i, _)| {
                 let device = &self.snapshot.data.devices[i];
                 let focused = self.focused.as_deref() == Some(device.identity.as_str());
                 let width = snap_stroke_width(trace_width(focused), pixel_scale);
-                let trace_y =
-                    |level| stroke_center(battery_y(graph, scale, level), width, pixel_scale);
-                let mut path = PathBuilder::stroke(width);
-                let mut drawing = false;
+                let mut stroke = PathBuilder::stroke(width);
+                let mut fill = focused.then(PathBuilder::fill);
+                let mut markers = Vec::new();
+                let mut gaps = Vec::new();
                 let mut points = Vec::<Point<Pixels>>::new();
-                for pair in self.samples(device, true).windows(2) {
-                    let [a, b] = [pair[0], pair[1]];
-                    let connection = connection(device, a, b, self.cadence[i]);
-                    if matches!(connection, Connection::Observed)
-                        || (self.bridge_gaps && connection == Connection::ShortGap)
-                    {
-                        let start = point(x(a.t), trace_y(a.p.unwrap()));
-                        let end = point(x(b.t), trace_y(b.p.unwrap()));
-                        if !drawing {
-                            path.move_to(start);
-                            points.push(start);
+                let samples = self.samples(device, true);
+                let mut previous = None;
+                // Partition once so stroke and fill stop at exactly the same session boundaries.
+                for run in samples.chunk_by(|a, b| {
+                    connection(device, *a, *b, self.cadence[i]) == Connection::Observed
+                }) {
+                    points.clear();
+                    points.extend(run.iter().filter_map(|s| {
+                        Some(point(
+                            x(s.t),
+                            stroke_center(battery_y(graph, scale, s.p?), width, pixel_scale),
+                        ))
+                    }));
+                    let (Some(&first), Some(&last)) = (points.first(), points.last()) else {
+                        previous = None;
+                        continue;
+                    };
+                    if let Some((sample, end)) = previous {
+                        if connection(device, sample, run[0], self.cadence[i])
+                            == Connection::ShortGap
+                        {
+                            gaps.push((end, first));
                         }
-                        points.push(end);
-                        drawing = true;
-                    } else {
-                        drawing = false;
-                        if points.len() >= 2 {
-                            smooth_monotone_segment(&mut path, &points);
-                        }
-                        points.clear();
                     }
-                }
-                if points.len() >= 2 {
-                    smooth_monotone_segment(&mut path, &points);
-                }
-                path.build().ok()
-            })
-            .collect();
-        let fills = self
-            .visible
-            .iter()
-            .map(|&(i, _)| {
-                let device = &self.snapshot.data.devices[i];
-                if self.focused.as_deref() != Some(device.identity.as_str()) {
-                    return None;
-                }
-                let width = snap_stroke_width(trace_width(true), pixel_scale);
-                let trace_y =
-                    |level| stroke_center(battery_y(graph, scale, level), width, pixel_scale);
-                let mut fill = PathBuilder::fill();
-                let mut points = Vec::<Point<Pixels>>::new();
-                let mut drawing = false;
-                for pair in self.samples(device, true).windows(2) {
-                    let [a, b] = [pair[0], pair[1]];
-                    let connection = connection(device, a, b, self.cadence[i]);
-                    if matches!(connection, Connection::Observed)
-                        || (self.bridge_gaps && connection == Connection::ShortGap)
-                    {
-                        let start = point(x(a.t), trace_y(a.p.unwrap()));
-                        let end = point(x(b.t), trace_y(b.p.unwrap()));
-                        if !drawing {
-                            points.clear();
-                            points.push(start);
-                        }
-                        points.push(end);
-                        drawing = true;
-                    } else {
-                        drawing = false;
-                        if points.len() >= 2 {
-                            fill.move_to(points[0]);
-                            smooth_monotone_segment(&mut fill, &points);
-                            fill.line_to(point(points.last().unwrap().x, graph.bottom()));
-                            fill.line_to(point(points[0].x, graph.bottom()));
+                    previous = Some((run[run.len() - 1], last));
+                    if points.len() > 1 {
+                        stroke.move_to(first);
+                        smooth_monotone_segment(&mut stroke, &points);
+                        if let Some(fill) = &mut fill {
+                            fill.move_to(first);
+                            smooth_monotone_segment(fill, &points);
+                            fill.line_to(point(last.x, graph.bottom()));
+                            fill.line_to(point(first.x, graph.bottom()));
                             fill.close();
                         }
-                        points.clear();
+                    }
+                    // A short wake period can be narrower than a stroke in the All view.
+                    let short = last.x - first.x < px(5.) && (last.y - first.y).abs() < px(6.);
+                    for &center in &points {
+                        if markers
+                            .last()
+                            .is_none_or(|(last, _): &(Point<Pixels>, bool)| {
+                                center.x - last.x >= px(5.)
+                                    || (short && (center.y - last.y).abs() >= px(6.))
+                            })
+                        {
+                            markers.push((center, short));
+                        }
                     }
                 }
-                if points.len() >= 2 {
-                    fill.move_to(points[0]);
-                    smooth_monotone_segment(&mut fill, &points);
-                    fill.line_to(point(points.last().unwrap().x, graph.bottom()));
-                    fill.line_to(point(points[0].x, graph.bottom()));
-                    fill.close();
+                Trace {
+                    stroke: stroke.build().ok(),
+                    fill: fill.and_then(|path| path.build().ok()),
+                    markers,
+                    gaps,
                 }
-                fill.build().ok()
             })
             .collect();
         let mut labels: Vec<_> = self
@@ -621,10 +639,8 @@ impl Plot {
             pixel_scale,
             scale,
             fit_levels: self.fit_levels,
-            bridge_gaps: self.bridge_gaps,
             projections: self.projections.clone(),
-            paths,
-            fills,
+            traces,
             labels,
         });
         std::cell::Ref::map(self.geometry.0.borrow(), |cache| cache.as_ref().unwrap())
@@ -870,52 +886,30 @@ impl Plot {
                 .filter(|&(_, &(i, _))| Some(i) != focused)
                 .chain(series.filter(|&(_, &(i, _))| Some(i) == focused));
             for (row, &(i, color)) in ordered {
-                let device = &self.snapshot.data.devices[i];
                 let focused = Some(i) == focused;
                 let opacity = series_opacity(has_focus, focused);
                 let ink = color.opacity(opacity);
-                let width = snap_stroke_width(trace_width(focused), pixel_scale);
-                let samples = self.samples(device, true);
-                if focused {
-                    if let Some(path) = &geometry.fills[row] {
-                        window.paint_path(path.clone(), ink.opacity(0.045));
-                    }
+                let trace = &geometry.traces[row];
+                if let Some(path) = &trace.fill {
+                    window.paint_path(path.clone(), ink.opacity(0.045));
                 }
-                if let Some(path) = &geometry.paths[row] {
+                if let Some(path) = &trace.stroke {
                     window.paint_path(path.clone(), ink);
                 }
                 if self.bridge_gaps {
-                    for pair in samples.windows(2) {
-                        let [a, b] = [pair[0], pair[1]];
-                        if connection(device, a, b, self.cadence[i]) == Connection::ShortGap {
-                            dashed_line(
-                                window,
-                                point(x(a.t), y(a.p.unwrap())),
-                                point(x(b.t), y(b.p.unwrap())),
-                                ink.opacity(0.38),
-                                1.,
-                                5.,
-                            );
-                        }
+                    for &(start, end) in &trace.gaps {
+                        dashed_line(window, start, end, ink.opacity(0.5), 1., 5.);
                     }
                 }
-                let mut last_marker = None::<Point<Pixels>>;
-                for sample in samples.iter().filter(|_| self.markers) {
-                    if let Some(level) = sample.p {
-                        let center =
-                            point(x(sample.t), stroke_center(y(level), width, pixel_scale));
-                        if last_marker.is_none_or(|last| {
-                            center.x - last.x >= px(5.)
-                                || (sample.c && (center.y - last.y).abs() >= px(6.))
-                        }) {
-                            dot(
-                                window,
-                                center,
-                                if focused { 1.35 } else { 1. },
-                                ink.opacity(if sample.c { 0.62 } else { 1. }),
-                            );
-                            last_marker = Some(center);
-                        }
+                if self.markers {
+                    for &(center, short) in &trace.markers {
+                        let radius = match (short, focused) {
+                            (true, true) => 3.,
+                            (true, false) => 2.,
+                            (false, true) => 1.35,
+                            (false, false) => 1.,
+                        };
+                        dot(window, center, radius, ink);
                     }
                 }
                 for projection in self.projections(i).rev() {
@@ -988,6 +982,10 @@ impl Plot {
                 snap_edge(graph.right() + px(14.), pixel_scale),
                 snap_edge(label.row - px(8.), pixel_scale),
             );
+            if self.solo() {
+                text_at(format!("{}%", label.level), origin, 0., ink, window, cx);
+                continue;
+            }
             let value = format!("{}% · ", label.level);
             let text = format!("{value}{}", label.name);
             let mut value_run = plot_text_run(&value, ink);
@@ -1005,8 +1003,8 @@ impl Plot {
             let _ = shaped.paint(origin, px(16.), window, cx);
         }
         let activity_y = graph.bottom() + px(38.);
-        let offline_color = rgb(if p.dark { 0x536579 } else { 0x8a98a7 }).into();
-        let online_color = rgb(if p.dark { 0xb5c4d2 } else { 0x526576 }).into();
+        let offline_color = rgb(if p.dark { 0x444757 } else { 0xb6bacb }).into();
+        let online_color = rgb(if p.dark { 0xc0c4dd } else { 0x424869 }).into();
         if !self.visible.is_empty() {
             horizontal_rule(
                 window,
@@ -1031,12 +1029,9 @@ impl Plot {
                 ("Offline", offline_color, 66.),
                 ("Unknown", p.canvas, 78.),
             ] {
-                let origin = point(left, activity_y + px(3.));
-                window.paint_quad(fill(Bounds::new(origin, size(px(11.), px(11.))), p.border));
-                window.paint_quad(fill(
-                    Bounds::new(origin + point(px(1.), px(1.)), size(px(9.), px(9.))),
-                    color,
-                ));
+                let center = point(left + px(5.), activity_y + px(8.));
+                dot(window, center, 4.5, p.border);
+                dot(window, center, 3.5, color);
                 text_at(
                     label.into(),
                     point(left + px(16.), activity_y),
@@ -1050,31 +1045,30 @@ impl Plot {
         }
         for (row, &(i, color)) in self.visible.iter().enumerate() {
             let device = &self.snapshot.data.devices[i];
-            let top = activity_y + px(22. + row as f32 * 21.);
-            let track = Bounds::new(
-                point(graph.left(), top + px(2.)),
-                size(graph.size.width, px(15.)),
-            );
-            let name_bounds = Bounds::new(
-                point(area.left() + px(12.), top),
-                size(graph.left() - area.left() - px(17.), px(19.)),
-            );
-            window.with_content_mask(
-                Some(ContentMask {
-                    bounds: name_bounds,
-                }),
-                |window| {
-                    text_at(
-                        device.name.clone(),
-                        name_bounds.origin,
-                        0.,
-                        p.muted,
-                        window,
-                        cx,
-                    );
-                },
-            );
-            dot(window, point(area.left() + px(4.), top + px(9.)), 3., color);
+            let top = activity_row(activity_y, row);
+            let track = activity_track(graph, top);
+            if !self.solo() {
+                let name_bounds = Bounds::new(
+                    point(area.left() + px(12.), top),
+                    size(graph.left() - area.left() - px(17.), px(19.)),
+                );
+                window.with_content_mask(
+                    Some(ContentMask {
+                        bounds: name_bounds,
+                    }),
+                    |window| {
+                        text_at(
+                            device.name.clone(),
+                            name_bounds.origin,
+                            0.,
+                            p.muted,
+                            window,
+                            cx,
+                        );
+                    },
+                );
+                dot(window, point(area.left() + px(4.), top + px(9.)), 3., color);
+            }
             window.paint_quad(fill(track, p.canvas));
             for session in &device.sessions {
                 let fill = if session.online {
@@ -1099,7 +1093,7 @@ impl Plot {
         area: Bounds<Pixels>,
         graph: Bounds<Pixels>,
         at: Option<i64>,
-        collapsed: bool,
+        show_data: bool,
         window: &mut Window,
         cx: &mut gpui::App,
     ) {
@@ -1128,10 +1122,7 @@ impl Plot {
             } else {
                 session
             };
-            let track = Bounds::new(
-                point(graph.left(), activity_y + px(24. + row as f32 * 21.)),
-                size(graph.size.width, px(15.)),
-            );
+            let track = activity_track(graph, activity_row(activity_y, row));
             if let Some((start, end)) = active_span {
                 let left = x(start).max(track.left());
                 let right = x(end).min(track.right());
@@ -1155,16 +1146,24 @@ impl Plot {
             let bottom = if self.visible.is_empty() {
                 graph.bottom()
             } else {
-                activity_y + px(22. + self.visible.len() as f32 * 21.)
+                activity_row(activity_y, self.visible.len())
             };
-            vertical_rule(window, cursor_x, graph.top(), bottom, p.text.opacity(0.42));
-            let width = px(355.).min(graph.size.width);
-            let left = graph.right() - width;
-            let top = graph.top() + px(READINGS_INSET);
-            let max_rows = ((f32::from(area.bottom() - top) - 60.) / 21.).max(1.) as usize;
-            let count = self.visible.len().min(max_rows);
+            vertical_rule(window, cursor_x, graph.top(), bottom, p.muted.opacity(0.6));
+            if !show_data || self.visible.is_empty() {
+                return;
+            }
+            let width = cursor_width(area, graph, self.solo());
+            let left = cursor_left(area, graph, x(at), width);
+            let top = graph.top() + px(1.);
+            let capacity =
+                ((f32::from(graph.size.height) - CURSOR_HEADER - 2.) / CURSOR_ROW).max(1.) as usize;
+            let count = if self.visible.len() > capacity {
+                capacity.saturating_sub(1)
+            } else {
+                self.visible.len()
+            };
             let hidden = self.visible.len() - count;
-            let height = 34. + (count + usize::from(hidden > 0)) as f32 * 21.;
+            let height = CURSOR_HEADER + (count + usize::from(hidden > 0)) as f32 * CURSOR_ROW;
             let readings: Vec<_> = self
                 .visible
                 .iter()
@@ -1195,22 +1194,17 @@ impl Plot {
                     } else {
                         inspection(device, at, self.cadence[i])
                     };
-                    if let Some(sample) = sample.filter(|sample| {
-                        !collapsed
-                            && (!sample.c
-                                || self.focused.as_deref() == Some(device.identity.as_str()))
-                            && (self.range.start..=self.range.end).contains(&sample.t)
-                    }) {
-                        let center = point(x(sample.t), y(sample.p.unwrap()));
+                    if let Some((timestamp, level)) = sample
+                        .filter(|s| (self.range.start..=self.range.end).contains(&s.t))
+                        .and_then(|s| s.p.map(|level| (s.t, level)))
+                    {
+                        let center = point(x(timestamp), y(level));
                         dot(window, center, 4., p.canvas);
                         dot(window, center, 2.9, color);
                     }
                     (&device.name, color, value)
                 })
                 .collect();
-            if collapsed || readings.is_empty() {
-                return;
-            }
             window.paint_quad(quad(
                 Bounds::new(point(left, top), size(width, px(height))),
                 px(6.),
@@ -1221,35 +1215,42 @@ impl Plot {
             ));
             text_at(
                 platform::exact_date(at),
-                point(left + px(10.), top + px(8.)),
+                point(left + px(10.), top + px(4.)),
                 0.,
                 p.text,
                 window,
                 cx,
             );
             for (row, (device, color, value)) in readings.into_iter().enumerate() {
-                let row_y = top + px(30. + row as f32 * 21.);
+                let row_y = top + px(23. + row as f32 * CURSOR_ROW);
                 dot(window, point(left + px(12.), row_y + px(8.)), 2.5, color);
+                let value_run = plot_text_run(&value, color);
+                let value = window.text_system().shape_line(
+                    value.into(),
+                    typography::CHART_LABEL,
+                    &[value_run],
+                    None,
+                );
+                let value_x = (left + width - px(10.) - value.width).max(left + px(92.));
                 let name = Bounds::new(
                     point(left + px(21.), row_y),
-                    size((width - px(174.)).max(px(65.)), px(18.)),
+                    size(value_x - left - px(28.), px(18.)),
                 );
                 window.with_content_mask(Some(ContentMask { bounds: name }), |window| {
                     text_at(device.clone(), name.origin, 0., p.text, window, cx);
                 });
-                text_at(
-                    value,
-                    point(left + width - px(10.), row_y),
-                    1.,
-                    p.muted,
-                    window,
-                    cx,
+                let bounds = Bounds::new(
+                    point(value_x, row_y),
+                    size(left + width - px(6.) - value_x, px(18.)),
                 );
+                window.with_content_mask(Some(ContentMask { bounds }), |window| {
+                    let _ = value.paint(bounds.origin, px(16.), window, cx);
+                });
             }
             if hidden > 0 {
                 text_at(
                     format!("+{hidden} more devices"),
-                    point(left + px(10.), top + px(30. + count as f32 * 21.)),
+                    point(left + px(10.), top + px(23. + count as f32 * CURSOR_ROW)),
                     0.,
                     p.muted,
                     window,
@@ -1351,7 +1352,13 @@ fn inspection(
             .p
             .filter(|_| sample.t == at || online_at(device, at.min(sample.t), at.max(sample.t)))
         {
-            return (Some(sample), format!("{value}%"));
+            let state = if sample.c { "Charging" } else { "Online" };
+            let mut label = format!("{value}% · {state}");
+            if sample.v.is_some() {
+                label.push_str(" · ");
+                label.push_str(&super::voltage(sample.v));
+            }
+            return (Some(sample), label);
         }
         if sample.p.is_none() {
             return (None, "Unknown level".into());
@@ -1369,6 +1376,57 @@ fn inspection(
         ),
         _ => (None, "No reading".into()),
     }
+}
+
+fn cursor_width(area: Bounds<Pixels>, graph: Bounds<Pixels>, solo: bool) -> Pixels {
+    let width = px(CURSOR_WIDTH).min(area.size.width);
+    if solo {
+        width.min((graph.size.width / 2. - px(12.)).max(px(236.)))
+    } else {
+        width
+    }
+}
+
+// Prefer the plot, borrowing the axis gutters on narrow windows to keep the cursor visible.
+fn cursor_left(
+    area: Bounds<Pixels>,
+    graph: Bounds<Pixels>,
+    cursor: Pixels,
+    width: Pixels,
+) -> Pixels {
+    let right = cursor + px(12.);
+    let left = cursor - px(12.) - width;
+    if right + width <= graph.right() {
+        right
+    } else if left >= graph.left() || cursor >= area.center().x {
+        left.max(area.left())
+    } else {
+        right.min(area.right() - width)
+    }
+}
+
+fn next_timestamp(samples: &[DashboardPoint], at: Option<i64>, forward: bool) -> Option<i64> {
+    let point = match (forward, at) {
+        (true, None) => samples.first(),
+        (false, None) => samples.last(),
+        (true, Some(at)) => samples.get(samples.partition_point(|p| p.t <= at)),
+        (false, Some(at)) => samples[..samples.partition_point(|p| p.t < at)].last(),
+    };
+    point.map(|p| p.t)
+}
+
+// At month scale an entire recording session can occupy less than one pixel.
+fn snap_cursor(
+    samples: &[DashboardPoint],
+    range: TimeRange,
+    graph: Bounds<Pixels>,
+    at: i64,
+) -> i64 {
+    nearest(samples, at)
+        .filter(|sample| {
+            (time_x(range, graph, sample.t) - time_x(range, graph, at)).abs() <= px(5.)
+        })
+        .map_or(at, |sample| sample.t)
 }
 
 fn time_at(range: TimeRange, bounds: Bounds<Pixels>, x: Pixels) -> i64 {
@@ -1694,6 +1752,62 @@ mod tests {
         assert!(
             connection(&device, charging(840, 68), charging(900, 70), Some(60)) == Connection::None
         );
+    }
+
+    #[test]
+    fn cursor_snaps_to_short_wake_periods_but_leaves_offline_time_alone() {
+        let day = super::super::SECONDS_PER_DAY;
+        let range = TimeRange {
+            start: 0,
+            end: 30 * day,
+        };
+        let graph = Bounds::new(point(px(50.), px(0.)), size(px(900.), px(250.)));
+        let samples = [sample(day, Some(52)), sample(23 * day, Some(41))];
+        assert_eq!(snap_cursor(&samples, range, graph, day + 3600), day);
+        assert_eq!(snap_cursor(&samples, range, graph, day * 12), day * 12);
+        assert_eq!(snap_cursor(&[], range, graph, day), day);
+    }
+
+    #[test]
+    fn cursor_card_stays_on_screen_and_flips_across_the_plot() {
+        for width in [620., 1080.] {
+            let area = Bounds::new(point(px(24.), px(10.)), size(px(width), px(300.)));
+            for solo in [true, false] {
+                let graph = chart_bounds(area, 250., solo);
+                let card = cursor_width(area, graph, solo);
+                for x in [graph.left(), graph.center().x, graph.right()] {
+                    let left = cursor_left(area, graph, x, card);
+                    assert!(left >= area.left() && left + card <= area.right());
+                    assert!(left > x || left + card < x);
+                    if solo {
+                        assert!(left >= graph.left() && left + card <= graph.right());
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn keyboard_cursor_skips_duplicate_timestamps_in_both_directions() {
+        let samples = [
+            sample(5, Some(65)),
+            sample(5, Some(64)),
+            sample(8, Some(60)),
+        ];
+        assert_eq!(next_timestamp(&samples, None, true), Some(5));
+        assert_eq!(next_timestamp(&samples, Some(5), true), Some(8));
+        assert_eq!(next_timestamp(&samples, Some(8), false), Some(5));
+        assert_eq!(next_timestamp(&samples, Some(5), false), None);
+        assert_eq!(next_timestamp(&samples, Some(8), true), None);
+    }
+
+    #[test]
+    fn measured_cursor_data_includes_charge_state_and_available_voltage() {
+        let mut device = device();
+        device.points[0].c = true;
+        device.points[0].v = Some(3780);
+        assert_eq!(inspection(&device, 0, None).1, "60% · Charging · 3.780 V");
+        assert_eq!(inspection(&device, 60, None).1, "59% · Online");
     }
 
     #[test]

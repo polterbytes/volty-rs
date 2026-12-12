@@ -70,7 +70,13 @@ fn open_window(page: Page, days: u32, database: Option<PathBuf>) -> Result<(), B
     let local = database.is_none();
     let launch = || {
         let path = database.map_or_else(HistoryStore::local_path, Ok)?;
-        gpui_window::open(DashboardBackend::new(path, local), days, page, None, None)
+        gpui_window::open(
+            DashboardBackend::new(path, local),
+            days,
+            page,
+            #[cfg(feature = "ui-preview")]
+            None,
+        )
     };
     if local {
         crate::run_local_dashboard(page, launch)

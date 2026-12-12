@@ -2,11 +2,12 @@ use std::sync::{Arc, LazyLock};
 
 use gpui::{font, px, Font, FontFeatures, FontWeight, Pixels};
 
-pub(super) const FAMILY: &str = "Inter";
-pub(super) const BODY: Pixels = px(13.);
+pub(super) const FAMILY: &str = "Segoe UI";
+pub(super) const DISPLAY: &str = "Inter";
+pub(super) const BODY: Pixels = px(14.);
 pub(super) const CAPTION: Pixels = px(13.);
-pub(super) const SMALL: Pixels = px(12.);
-pub(super) const CHART_LABEL: Pixels = px(13.);
+pub(super) const SMALL: Pixels = px(13.);
+pub(super) const CHART_LABEL: Pixels = px(12.);
 pub(super) const LABEL_WEIGHT: FontWeight = FontWeight::MEDIUM;
 pub(super) const EMPHASIS_WEIGHT: FontWeight = FontWeight::SEMIBOLD;
 
@@ -24,10 +25,10 @@ impl Heading {
     pub(super) fn size(self) -> Pixels {
         match self {
             Self::Page => px(24.),
-            Self::CompactPage => px(22.),
-            Self::TitleBar => px(21.),
+            Self::CompactPage => px(24.),
+            Self::TitleBar => px(19.),
             Self::Dialog => px(20.),
-            Self::Section => px(17.),
+            Self::Section => px(18.),
             Self::Label => BODY,
         }
     }
@@ -42,9 +43,9 @@ impl Heading {
 
 pub(super) fn metric_size(compact: bool) -> Pixels {
     if compact {
-        px(17.)
+        px(19.)
     } else {
-        px(21.)
+        px(22.)
     }
 }
 
@@ -55,6 +56,6 @@ pub(super) fn tabular_font(weight: FontWeight) -> Font {
     Font {
         weight,
         features: TABULAR_NUMERALS.clone(),
-        ..font(FAMILY)
+        ..font(DISPLAY)
     }
 }

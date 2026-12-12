@@ -54,9 +54,12 @@ profile's dependency cache.
 ./scripts/ui-preview.ps1 Settings -Size 1024x760 -NoBuild
 ./scripts/ui-preview.ps1 InvalidSettings -Theme Light -NoBuild
 ./scripts/ui-preview.ps1 History -Empty -NoBuild
+./scripts/ui-preview.ps1 History -HistoryState sparse-mouse -Size 1226x765 -NoBuild
 ./scripts/ui-preview.ps1 Typography -NoBuild
 ./scripts/ui-preview.ps1 -Stop
 ```
+
+The sparse mouse fixture shows a month of short wake periods, charging and a long offline gap. Move the pointer across the chart to inspect individual readings. With the chart focused, use Left and Right to step through samples, Home and End to reach the range boundaries, and Escape to clear the cursor. **Chart view → Cursor readings** toggles the readout independently of the Readings table.
 
 Rerun the command after a Rust or layout change. Use `-NoBuild` to switch
 scenarios with the already-built executable. `-Screenshot` waits for the

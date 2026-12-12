@@ -9,7 +9,7 @@ use gpui_component::{
 
 use super::controls::{button_style, checkbox, danger_button, icon};
 use super::{
-    button, caption, heading, panel, segment, segmented, snap_stroke_width,
+    button, caption, divided_section, heading, panel, segment, segmented, snap_stroke_width,
     tokens::{BORDER_WIDTH, SECTION_GAP},
     typography, Action, Colors, Dashboard, Heading,
 };
@@ -128,7 +128,7 @@ impl Dashboard {
                 }))
         };
         let rule_width = snap_stroke_width(BORDER_WIDTH, window.scale_factor());
-        let devices = panel(p)
+        let devices = divided_section(p)
             .child(heading("Devices", Heading::Section))
             .child(
                 div()
@@ -281,7 +281,7 @@ impl Dashboard {
             let monitored = device.monitored.unwrap_or(true);
             let recording = device.history_recording_enabled;
             let preferences = self.manage.reset_preferences;
-            panel(p)
+            divided_section(p)
                 .child(heading("Device details", Heading::Section))
                 .child(heading(device.name.clone(), Heading::Label))
                 .child(caption(identity.clone(), p))
@@ -373,7 +373,7 @@ impl Dashboard {
                 )
         });
         let cleanup_title = heading("History cleanup", Heading::Section);
-        let cleanup = panel(p).child(cleanup_title).children(
+        let cleanup = divided_section(p).child(cleanup_title).children(
             [
                 (
                     "Old readings",
@@ -436,7 +436,7 @@ impl Dashboard {
                     .filter(|file| self.manage.artifacts.contains(&file.id))
                     .cloned()
                     .collect();
-                panel(p)
+                divided_section(p)
                     .child(
                         div()
                             .flex()
@@ -517,10 +517,10 @@ impl Dashboard {
                         )
                     })
             }
-            Some(Err(error)) => panel(p)
+            Some(Err(error)) => divided_section(p)
                 .child(heading("Diagnostic files", Heading::Section))
                 .child(div().text_color(p.danger).child(error.clone())),
-            None => panel(p)
+            None => divided_section(p)
                 .child(heading("Diagnostic files", Heading::Section))
                 .child(caption("Loading files…", p)),
         };

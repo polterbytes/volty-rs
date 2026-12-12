@@ -30,48 +30,37 @@ impl Colors {
         let color = |value| rgb(value).into();
         if dark {
             Self {
-                canvas: color(0x191a1c),
-                surface: color(0x212225),
-                raised: color(0x2b2d31),
-                border: color(0x3c3e43),
-                text: color(0xeeeff1),
-                muted: color(0xbfc1c6),
-                accent: color(0x49c6e4),
+                canvas: color(0x101115),
+                surface: color(0x17181e),
+                raised: color(0x24262f),
+                border: color(0x363943),
+                text: color(0xf4f5fa),
+                muted: color(0xa5a8b8),
+                accent: color(0xa7afff),
                 danger: color(0xff99a4),
                 dark,
             }
         } else {
             Self {
-                canvas: color(0xf3f3f3),
+                canvas: color(0xf3f4f8),
                 surface: color(0xffffff),
-                raised: color(0xf8f8f8),
-                border: color(0xd7d7d7),
-                text: color(0x1a1a1a),
-                muted: color(0x444a51),
-                accent: color(0x006395),
+                raised: color(0xeceef5),
+                border: color(0xd8dbe5),
+                text: color(0x191b27),
+                muted: color(0x565c70),
+                accent: color(0x494abe),
                 danger: color(0xa42637),
                 dark,
             }
         }
     }
 
-    pub(super) fn panel_border(self) -> Hsla {
-        self.border.opacity(0.6)
+    pub(super) fn selected(self) -> Hsla {
+        self.surface
+            .blend(self.accent.opacity(if self.dark { 0.15 } else { 0.11 }))
     }
 
-    pub(super) fn history_controls(self) -> Self {
-        if self.dark {
-            Self {
-                canvas: rgb(0x151618).into(),
-                border: rgb(0x303236).into(),
-                muted: rgb(0x96999f).into(),
-                ..self
-            }
-        } else {
-            Self {
-                raised: rgb(0xe3e8ee).into(),
-                ..self
-            }
-        }
+    pub(super) fn panel_border(self) -> Hsla {
+        self.border.opacity(0.75)
     }
 }

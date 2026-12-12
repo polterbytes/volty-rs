@@ -1,3 +1,4 @@
+#[cfg(feature = "ui-preview")]
 mod control_preview;
 mod controls;
 mod history;
@@ -15,7 +16,7 @@ use gpui::{
     WindowOptions,
 };
 use gpui_component::{
-    button::{Button, ButtonCustomVariant, ButtonVariants},
+    button::{Button, ButtonVariants},
     IconName, Root, Theme, ThemeMode,
 };
 use tokens::{
@@ -39,8 +40,9 @@ use super::{
 
 use typography::{Heading, LABEL_WEIGHT};
 
+#[cfg(feature = "ui-preview")]
 pub(super) struct Preview {
-    pub(super) theme: AppTheme,
+    pub(super) size: Option<[u32; 2]>,
     pub(super) live: Vec<LiveDevice>,
     pub(super) cleanup: bool,
     pub(super) invalid_settings: bool,
@@ -50,13 +52,16 @@ pub(super) struct Preview {
     pub(super) settings_section: Option<SettingsPreview>,
 }
 
+#[cfg(feature = "ui-preview")]
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum HistoryPreview {
     ReadingsExpanded,
     ReadingsCollapsed,
     ChartExpanded,
+    SparseMouse,
 }
 
+#[cfg(feature = "ui-preview")]
 #[derive(Clone, Copy)]
 pub(super) enum SettingsPreview {
     Appearance,
@@ -68,8 +73,7 @@ pub(super) fn open(
     backend: DashboardBackend,
     days: u32,
     page: Page,
-    dimensions: Option<[u32; 2]>,
-    preview: Option<Preview>,
+    #[cfg(feature = "ui-preview")] preview: Option<Preview>,
 ) -> Result<(), Box<dyn Error>> {
     if !page.is_available() {
         return Err("This page requires the battery dashboard.".into());
@@ -82,24 +86,22 @@ pub(super) fn open(
         .is_local()
         .then(|| WindowSignals::start(wake.clone()))
         .transpose()?;
-    let theme = preview.as_ref().map_or_else(
-        || backend.config().unwrap_or_default().app_theme,
-        |fixture| fixture.theme,
-    );
+    let theme = backend.config().unwrap_or_default().app_theme;
     let backend = Arc::new(backend);
     let worker = Worker::start(wake.clone(), Arc::clone(&backend))?;
-    let settings = settings::State::new(
-        wake,
-        Arc::clone(&backend),
-        preview.as_ref().is_some_and(|p| p.invalid_settings),
-        preview.as_ref().and_then(|p| p.settings_section),
-    )?;
-    let fixture_cleanup = preview.as_ref().is_some_and(|p| p.cleanup);
-    let typography = preview.as_ref().is_some_and(|p| p.typography);
-    let controls = preview.as_ref().is_some_and(|p| p.controls);
-    let fixture = preview.is_some();
-    let history_preview = preview.as_ref().and_then(|p| p.history_state);
-    let live = preview.map(|p| p.live);
+    let settings = settings::State::new(wake, Arc::clone(&backend))?;
+    let (dimensions, title) = ([1240, 960], WINDOW_TITLE);
+    #[cfg(feature = "ui-preview")]
+    let (dimensions, title) = preview.as_ref().map_or((dimensions, title), |preview| {
+        let size = preview.size.unwrap_or(if preview.controls {
+            [1000, 760]
+        } else if preview.typography {
+            [900, 835]
+        } else {
+            dimensions
+        });
+        (size, "Volty UI Preview (Loading)")
+    });
     let mut brand = image::load_from_memory_with_format(
         include_bytes!("../../assets/dashboard/brand.png"),
         image::ImageFormat::Png,
@@ -109,13 +111,7 @@ pub(super) fn open(
         pixel.0.swap(0, 2);
     }
     let brand = Arc::new(RenderImage::new(vec![image::Frame::new(brand)]));
-    let [width, height] = dimensions.unwrap_or(if controls {
-        [1000, 760]
-    } else if typography {
-        [900, 835]
-    } else {
-        [1240, 960]
-    });
+    let [width, height] = dimensions;
     let open_result = Rc::new(RefCell::new(None));
     let result = Rc::clone(&open_result);
     let app = Application::new().with_assets(controls::ControlIcons);
@@ -139,14 +135,7 @@ pub(super) fn open(
             WindowOptions {
                 titlebar: Some(TitlebarOptions {
                     appears_transparent: true,
-                    title: Some(
-                        if fixture {
-                            "Volty UI Preview (Loading)"
-                        } else {
-                            WINDOW_TITLE
-                        }
-                        .into(),
-                    ),
+                    title: Some(title.into()),
                     ..Default::default()
                 }),
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -163,15 +152,15 @@ pub(super) fn open(
                         worker,
                         settings,
                         signals,
-                        live,
+                        live: None,
                         live_at: None,
                         theme,
                         days,
                         page,
-                        fixture,
-                        typography,
-                        controls: controls.then(control_preview::State::default),
-                        fixture_cleanup,
+                        #[cfg(feature = "ui-preview")]
+                        fixture: None,
+                        #[cfg(feature = "ui-preview")]
+                        controls: None,
                         brand,
                         show_font_license: false,
                         snapshot: None,
@@ -181,10 +170,23 @@ pub(super) fn open(
                         close_after_export: false,
                         status: None,
                         confirmation: None,
-                        history: history::State::with_preview(history_preview),
+                        history: history::State::new(),
                         manage: Default::default(),
-                        title_ready: false,
                     };
+                    #[cfg(feature = "ui-preview")]
+                    if let Some(preview) = preview {
+                        dashboard.live = Some(preview.live);
+                        dashboard.controls = preview.controls.then(control_preview::State::default);
+                        dashboard.fixture = Some(Fixture {
+                            typography: preview.typography,
+                            cleanup: preview.cleanup,
+                            title_ready: false,
+                        });
+                        dashboard
+                            .settings
+                            .configure_preview(preview.invalid_settings, preview.settings_section);
+                        dashboard.history.configure_preview(preview.history_state);
+                    }
                     dashboard.refresh();
                     if matches!(page, Page::Settings | Page::About)
                         && !dashboard.standalone_preview()
@@ -255,6 +257,13 @@ pub(super) fn open(
     Ok(())
 }
 
+#[cfg(feature = "ui-preview")]
+struct Fixture {
+    typography: bool,
+    cleanup: bool,
+    title_ready: bool,
+}
+
 struct Dashboard {
     focus: gpui::FocusHandle,
     brand: Arc<RenderImage>,
@@ -267,11 +276,10 @@ struct Dashboard {
     theme: AppTheme,
     days: u32,
     page: Page,
-    fixture: bool,
-    typography: bool,
+    #[cfg(feature = "ui-preview")]
+    fixture: Option<Fixture>,
+    #[cfg(feature = "ui-preview")]
     controls: Option<control_preview::State>,
-    fixture_cleanup: bool,
-    title_ready: bool,
     live: Option<Vec<LiveDevice>>,
     live_at: Option<i64>,
     snapshot: Option<Arc<Snapshot>>,
@@ -285,7 +293,11 @@ struct Dashboard {
 
 impl Dashboard {
     fn standalone_preview(&self) -> bool {
-        self.typography || self.controls.is_some()
+        #[cfg(feature = "ui-preview")]
+        if self.controls.is_some() || self.fixture.as_ref().is_some_and(|f| f.typography) {
+            return true;
+        }
+        false
     }
 
     fn refresh(&mut self) {
@@ -365,7 +377,12 @@ impl Dashboard {
                 self.refresh();
             }
         }
-        if std::mem::take(&mut self.fixture_cleanup) {
+        #[cfg(feature = "ui-preview")]
+        if self
+            .fixture
+            .as_mut()
+            .is_some_and(|f| std::mem::take(&mut f.cleanup))
+        {
             self.request(Action::PreviewCleanup(
                 super::management::CleanupKind::OlderThan,
                 7,
@@ -444,7 +461,7 @@ impl Dashboard {
         theme.colors.primary = palette.accent;
         theme.colors.popover = palette.canvas;
         theme.colors.popover_foreground = palette.text;
-        theme.colors.switch = palette.border;
+        theme.colors.switch = palette.border.blend(palette.muted.opacity(0.35));
         theme.colors.switch_thumb = if dark {
             palette.canvas
         } else {
@@ -472,32 +489,33 @@ impl Dashboard {
 impl Render for Dashboard {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = Colors::new(self.dark(window));
-        if self.fixture
-            && !self.title_ready
-            && (self.standalone_preview() || self.snapshot.is_some() || self.status.is_some())
+        #[cfg(feature = "ui-preview")]
+        if (self.standalone_preview() || self.snapshot.is_some() || self.status.is_some())
             && (self.page != Page::Settings || self.settings.ready())
             && !self.busy
         {
-            self.title_ready = true;
-            let page = if self.controls.is_some() {
-                "Controls"
-            } else if self.typography {
-                "Typography"
-            } else {
-                match self.page {
-                    Page::Settings if self.settings.is_about() => "About",
-                    Page::Settings => "Settings",
-                    _ => "Dashboard",
-                }
-            };
-            window.set_window_title(&format!("Volty UI Preview — {page}"));
+            if let Some(fixture) = self.fixture.as_mut().filter(|f| !f.title_ready) {
+                fixture.title_ready = true;
+                let page = if self.controls.is_some() {
+                    "Controls"
+                } else if fixture.typography {
+                    "Typography"
+                } else {
+                    match self.page {
+                        Page::Settings if self.settings.is_about() => "About",
+                        Page::Settings => "Settings",
+                        _ => "Dashboard",
+                    }
+                };
+                window.set_window_title(&format!("Volty UI Preview — {page}"));
+            }
         }
         let root = div()
             .relative()
             .flex()
             .flex_col()
             .size_full()
-            .bg(palette.canvas)
+            .bg(palette.surface)
             .text_color(palette.text)
             .font_family(typography::FAMILY)
             .text_size(typography::BODY)
@@ -516,8 +534,9 @@ impl Render for Dashboard {
             .flex_none()
             .items_center()
             .h(px(49.))
+            .bg(palette.surface)
             .border_b(snap_stroke_width(BORDER_WIDTH, scale))
-            .border_color(palette.border)
+            .border_color(palette.panel_border())
             .child(
                 div()
                     .flex()
@@ -525,71 +544,66 @@ impl Render for Dashboard {
                     .items_center()
                     .gap_2()
                     .px_4()
+                    .font_family(typography::DISPLAY)
                     .font_weight(Heading::TitleBar.weight())
                     .text_size(Heading::TitleBar.size())
-                    .child(img(self.brand.clone()).size(px(18.)))
+                    .child(img(self.brand.clone()).size(px(22.)))
                     .child("Volty"),
             )
             .when(!self.standalone_preview(), |header| {
                 header.children(
                     [
-                        (Page::History, "Battery history"),
-                        (Page::Manage, "Manage data"),
-                        (Page::Settings, "Settings"),
+                        (Page::History, "Battery history", "icons/history.svg"),
+                        (Page::Manage, "Manage data", "icons/data.svg"),
+                        (Page::Settings, "Settings", "icons/settings.svg"),
                     ]
                     .into_iter()
-                    .filter(|(page, _)| page.is_available())
-                    .map(|(page, label)| {
+                    .filter(|(page, _, _)| page.is_available())
+                    .map(|(page, label, glyph)| {
                         let active = self.page == page;
-                        div()
-                            .id(label)
-                            .group("navigation-tab")
-                            .relative()
-                            .flex_none()
+                        let ink = if active {
+                            palette.accent
+                        } else {
+                            palette.muted
+                        };
+                        let wide = window.viewport_size().width >= px(800.);
+                        Button::new(label)
+                            .custom(controls::button_style(
+                                palette,
+                                cx,
+                                if active {
+                                    palette.selected()
+                                } else {
+                                    palette.surface
+                                },
+                                palette.surface.opacity(0.),
+                                ink,
+                            ))
+                            .border(BORDER_WIDTH)
+                            .focus(move |style| style.border_color(palette.accent))
+                            .rounded(tokens::CONTROL_RADIUS)
+                            .h(px(32.))
+                            .px_3()
                             .mr_1()
-                            .h_full()
+                            .flex_none()
                             .child(
-                                Button::new(label)
-                                    .custom(
-                                        ButtonCustomVariant::new(cx)
-                                            .hover(palette.surface)
-                                            .active(palette.raised),
-                                    )
-                                    .border_0()
-                                    .rounded_none()
-                                    .h_full()
-                                    .px_3()
-                                    .child(
-                                        div()
-                                            .id("label")
-                                            .group_hover("navigation-tab", |label| {
-                                                label.text_color(palette.text)
-                                            })
-                                            .text_size(typography::BODY)
-                                            .font_weight(LABEL_WEIGHT)
-                                            .text_color(if active {
-                                                palette.text
-                                            } else {
-                                                palette.muted
-                                            })
-                                            .child(label),
-                                    )
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        this.navigate(page, window, cx);
-                                    })),
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .text_size(typography::BODY)
+                                    .font_weight(LABEL_WEIGHT)
+                                    .text_color(ink)
+                                    .when(wide, |row| {
+                                        row.child(
+                                            gpui::svg().path(glyph).size(px(16.)).text_color(ink),
+                                        )
+                                    })
+                                    .child(label),
                             )
-                            .when(active, |tab| {
-                                tab.child(
-                                    div()
-                                        .absolute()
-                                        .bottom_0()
-                                        .left_0()
-                                        .right_0()
-                                        .h(snap_stroke_width(px(2.), scale))
-                                        .rounded_full()
-                                        .bg(palette.accent),
-                                )
-                            })
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.navigate(page, window, cx);
+                            }))
                     }),
                 )
             })
@@ -613,9 +627,11 @@ impl Render for Dashboard {
                 ]
                 .map(|(id, glyph, area)| window_control(id, glyph, area, palette)),
             );
-        if self.typography {
+        #[cfg(feature = "ui-preview")]
+        if self.fixture.as_ref().is_some_and(|f| f.typography) {
             return root.child(header).child(typography(palette));
         }
+        #[cfg(feature = "ui-preview")]
         if let Some(controls) = &self.controls {
             return root
                 .child(header)
@@ -721,11 +737,19 @@ fn left_accent(color: Hsla) -> Div {
         .bg(color)
 }
 
+fn section() -> Div {
+    div().flex().flex_col().gap(PANEL_GAP)
+}
+
+fn divided_section(p: Colors) -> Div {
+    section()
+        .border_t(BORDER_WIDTH)
+        .border_color(p.panel_border())
+        .pt(PANEL_PADDING)
+}
+
 fn panel(p: Colors) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .gap(PANEL_GAP)
+    section()
         .p(PANEL_PADDING)
         .bg(p.surface)
         .border(BORDER_WIDTH)
@@ -735,6 +759,7 @@ fn panel(p: Colors) -> Div {
 
 fn heading(label: impl Into<gpui::SharedString>, role: Heading) -> Div {
     div()
+        .font_family(typography::DISPLAY)
         .text_size(role.size())
         .font_weight(role.weight())
         .child(label.into())
@@ -760,7 +785,7 @@ fn metric(value: impl Into<gpui::SharedString>, compact: bool) -> Div {
 
 fn about(p: Colors, brand: Arc<RenderImage>, license: bool, cx: &mut Context<Dashboard>) -> Div {
     div().flex().flex_col().gap(SECTION_GAP)
-            .child(panel(p).p_4()
+            .child(section().p_4()
                 .child(div().flex().items_center().gap_3()
                     .child(img(brand).size(px(40.)))
                     .child(div().child(heading("Volty", Heading::Page))
@@ -771,7 +796,7 @@ fn about(p: Colors, brand: Arc<RenderImage>, license: bool, cx: &mut Context<Das
                         .on_click(|_, _, cx| cx.open_url("https://polterbytes.github.io/volty-rs/")))
                     .child(button("github", "Star on GitHub", p, false, true, cx)
                         .on_click(|_, _, cx| cx.open_url("https://github.com/polterbytes/volty-rs")))))
-            .child(panel(p).min_h_0().items_start()
+            .child(divided_section(p).min_h_0().items_start()
                 .child(button("font-license-toggle", "Inter font license", p, false, true, cx)
                     .child(icon(if license { IconName::ChevronDown } else { IconName::ChevronRight }, p.text))
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -781,6 +806,7 @@ fn about(p: Colors, brand: Arc<RenderImage>, license: bool, cx: &mut Context<Das
                 .when(license, |panel| panel.child(caption(include_str!("../../assets/fonts/Inter-OFL.txt"), p))))
 }
 
+#[cfg(feature = "ui-preview")]
 fn typography(p: Colors) -> Div {
     let segoe = "Segoe UI";
     let variants = [
@@ -843,8 +869,8 @@ fn typography(p: Colors) -> Div {
         (
             "H",
             typography::FAMILY,
-            "Current · 13 px regular",
-            f32::from(typography::CAPTION),
+            "Body · 14 px regular",
+            f32::from(typography::BODY),
             FontWeight::NORMAL,
             p.muted,
         ),

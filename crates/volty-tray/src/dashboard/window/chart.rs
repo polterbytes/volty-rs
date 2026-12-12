@@ -7,6 +7,7 @@ pub(in crate::dashboard) struct Chart {
     pub(in crate::dashboard) forecasts: [Option<Forecast>; 3],
     pub(in crate::dashboard) last_discharge: Option<Forecast>,
     pub(in crate::dashboard) online_seconds: i64,
+    pub(in crate::dashboard) level_range: Option<(u8, u8)>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -162,6 +163,12 @@ impl Chart {
             charging,
             forecasts,
             last_discharge,
+            level_range: device
+                .points
+                .iter()
+                .filter_map(|sample| sample.p)
+                .map(|level| (level, level))
+                .reduce(|(lo, hi), (level, _)| (lo.min(level), hi.max(level))),
             online_seconds: device
                 .sessions
                 .iter()
@@ -270,7 +277,9 @@ mod tests {
             .unwrap()
         };
         let data = build(false);
-        let [cycle, recent, charge] = Chart::new(&data.devices[0]).forecasts;
+        let chart = Chart::new(&data.devices[0]);
+        assert_eq!(chart.level_range, Some((40, 99)));
+        let [cycle, recent, charge] = chart.forecasts;
         assert!(charge.is_none());
         let (cycle, recent) = (cycle.unwrap(), recent.unwrap());
         assert_eq!(cycle.start_at, 2 * hour);
@@ -307,7 +316,9 @@ mod tests {
         .collect();
         let data =
             super::super::super::model::build_data(samples, 7, 3000, 0, false, vec![]).unwrap();
-        let [cycle, recent, charge] = Chart::new(&data.devices[0]).forecasts;
+        let chart = Chart::new(&data.devices[0]);
+        assert_eq!(chart.level_range, Some((10, 60)));
+        let [cycle, recent, charge] = chart.forecasts;
         assert!(cycle.is_none() && recent.is_none());
         let charge = charge.unwrap();
         assert_eq!(charge.start_at, 1800);

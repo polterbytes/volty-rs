@@ -23,7 +23,7 @@ use super::{
 const USAGE: &str =
     "Usage: volty ui-preview [history|manage|cleanup|settings|invalid-settings|about|typography|controls]
                        [--theme dark|light|system] [--size WIDTHxHEIGHT] [--empty]
-                       [--history-state readings-expanded|readings-collapsed|chart-expanded]
+                       [--history-state readings-expanded|readings-collapsed|chart-expanded|sparse-mouse]
                        [--settings-section appearance|battery-colors|startup]";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -90,6 +90,7 @@ impl Options {
                         Some("readings-expanded") => HistoryPreview::ReadingsExpanded,
                         Some("readings-collapsed") => HistoryPreview::ReadingsCollapsed,
                         Some("chart-expanded") => HistoryPreview::ChartExpanded,
+                        Some("sparse-mouse") => HistoryPreview::SparseMouse,
                         _ => return Err(invalid("Invalid history state")),
                     });
                 }
@@ -142,19 +143,24 @@ pub(crate) fn run(args: &[String]) -> Result<(), Box<dyn Error>> {
     }
     let options = Options::parse(args)?;
     let profile = Profile::create()?;
+    let sparse = options.history_state == Some(HistoryPreview::SparseMouse);
     let live = seed(
         &profile.0,
         options.theme,
         options.empty || matches!(options.view, View::Typography | View::Controls),
+        sparse,
     )?;
     let backend = DashboardBackend::preview(profile.0.clone());
     gpui_window::open(
         backend,
-        super::DEFAULT_DAYS,
+        if sparse {
+            u32::MAX
+        } else {
+            super::DEFAULT_DAYS
+        },
         options.view.page(),
-        options.size,
         Some(Preview {
-            theme: options.theme,
+            size: options.size,
             live,
             cleanup: options.view == View::Cleanup,
             invalid_settings: options.view == View::InvalidSettings,
@@ -207,7 +213,12 @@ impl Drop for Profile {
     }
 }
 
-fn seed(directory: &Path, theme: AppTheme, empty: bool) -> Result<Vec<LiveDevice>, Box<dyn Error>> {
+fn seed(
+    directory: &Path,
+    theme: AppTheme,
+    empty: bool,
+    sparse: bool,
+) -> Result<Vec<LiveDevice>, Box<dyn Error>> {
     fs::write(
         directory.join("config.toml"),
         format!("app_theme = \"{}\"\n", theme.as_str()),
@@ -227,6 +238,50 @@ fn seed(directory: &Path, theme: AppTheme, empty: bool) -> Result<Vec<LiveDevice
         ("bluetooth:fixture-headset", "Studio headset"),
         ("xinput:fixture-controller", "Game controller"),
     ];
+    if sparse {
+        let (identity, name) = devices[0];
+        let mut insert = transaction.prepare(
+            "INSERT INTO samples (identity, name, recorded_at, percent, charging, voltage_mv)
+             VALUES (?1, ?2, ?3, ?4, ?5, NULL)",
+        )?;
+        // Brief daily wake periods, a recharge, then a week without telemetry.
+        for day in (0..=29).rev().filter(|day| *day == 0 || *day >= 8) {
+            let at = now - day * 86_400;
+            let level = match day {
+                21.. => 20 + (day - 21) * 5,
+                20 => 18,
+                8..=19 => 41 + (day - 8) * 5,
+                _ => 41,
+            };
+            for step in 0..=60 {
+                let charging = day == 20 || (day == 8 && step == 60);
+                let value = if day == 20 {
+                    level + 82 * step / 60
+                } else {
+                    level
+                };
+                insert.execute(rusqlite::params![
+                    identity,
+                    name,
+                    at - (60 - step) * 60,
+                    value,
+                    charging
+                ])?;
+            }
+        }
+        drop(insert);
+        transaction.commit()?;
+        state.set_pinned_device(identity)?;
+        return Ok(vec![LiveDevice {
+            identity: identity.into(),
+            name: name.into(),
+            reading: Some(LiveReading {
+                level: LiveLevel::Exact(41),
+                charging: false,
+                remaining_seconds: Some(33 * 3600),
+            }),
+        }]);
+    }
     {
         let mut insert = transaction.prepare(
             "INSERT INTO samples (identity, name, recorded_at, percent, charging, voltage_mv)
@@ -352,7 +407,7 @@ mod tests {
         use super::super::management::CleanupKind;
 
         let profile = Profile::create().unwrap();
-        let live = seed(&profile.0, AppTheme::Light, false).unwrap();
+        let live = seed(&profile.0, AppTheme::Light, false, false).unwrap();
         assert!(matches!(
             live[0].reading.unwrap().level,
             LiveLevel::Exact(68)

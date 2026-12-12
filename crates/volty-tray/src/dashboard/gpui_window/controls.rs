@@ -59,9 +59,9 @@ pub(super) fn button(
     let (fill, border, text) = if !enabled {
         (p.surface, p.border, p.muted.opacity(0.6))
     } else if selected {
-        (p.raised.blend(p.accent.opacity(0.08)), p.accent, p.text)
+        (p.selected(), p.accent.opacity(0.), p.accent)
     } else {
-        (p.raised, p.border, p.text)
+        (p.raised, p.border.opacity(0.), p.text)
     };
     control(id.into(), p, cx, fill, border, text, enabled)
         .h(px(32.))
@@ -96,8 +96,6 @@ pub(super) fn segmented(p: Colors) -> Div {
         .p(SEGMENT_INSET)
         .rounded(CONTROL_RADIUS)
         .bg(p.canvas)
-        .border(BORDER_WIDTH)
-        .border_color(p.border)
 }
 
 pub(super) fn segment(
@@ -111,7 +109,7 @@ pub(super) fn segment(
     let (fill, text) = if !enabled {
         (p.canvas, p.muted.opacity(0.6))
     } else if selected {
-        (p.raised, p.accent)
+        (p.selected(), p.accent)
     } else {
         (p.canvas, p.muted)
     };
@@ -141,8 +139,7 @@ pub(super) fn icon_button(
     } else {
         p.muted.opacity(0.6)
     };
-    let fill = if enabled { p.raised } else { p.surface };
-    control(id, p, cx, fill, p.border, text, enabled)
+    control(id, p, cx, p.surface, p.border.opacity(0.), text, enabled)
         .size(px(28.))
         .p_0()
         .child(icon(name, text))
@@ -214,6 +211,9 @@ impl AssetSource for ControlIcons {
 }
 
 const ICONS: &[(&str, &str)] = &[
+    ("icons/history.svg", "M3 4v16h18M6 15l5-6 4 3 6-8"),
+    ("icons/data.svg", "M4 6a8 3 0 1 0 16 0 8 3 0 1 0-16 0v12a8 3 0 0 0 16 0V6M4 12a8 3 0 0 0 16 0"),
+    ("icons/settings.svg", "M3 7h3m6 0h9M3 17h9m6 0h3M6 7a3 3 0 1 0 6 0 3 3 0 1 0-6 0m6 10a3 3 0 1 0 6 0 3 3 0 1 0-6 0"),
     ("icons/arrow-down.svg", "M12 5v14m-5-5 5 5 5-5"),
     ("icons/arrow-up.svg", "M12 19V5m-5 5 5-5 5 5"),
     ("icons/check.svg", "m5 12 4 4L19 6"),
