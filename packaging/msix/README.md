@@ -159,7 +159,14 @@ For a real certificate, pass `-CertificatePath <pfx>` and optionally
   declares the `Microsoft.VCLibs.140.00.UWPDesktop` framework package. Keep that
   dependency unless the build switches to a static C runtime.
 - **Updates** are handled by the Store. The package build omits update checks,
-  the tray update action, and the executable replacement helper.
+  the tray update action, and the executable replacement helper. Volty
+  registers for restart with Windows. Deployment controls whether to close
+  and restart the running app. A plain `Add-AppxPackage` can fail with
+  `0x80073D02` while Volty is running. For local testing, build two versions
+  with `-SelfSign -TestIdentity` and install the second bundle from
+  `dist/msix-test` with `Add-AppxPackage -ForceTargetApplicationShutdown`.
+  Close other Volty instances before launching the test app because they
+  share a single-instance mutex.
 - **Start-up:** the `HKCU` Run key does not work for packaged apps, so the
   manifest exposes a `windows.startupTask`. It starts disabled and users enable
   it in **Settings > Apps > Startup**.
