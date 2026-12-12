@@ -164,6 +164,21 @@ display's DPI and include Volty's custom title bar.
 Use `-Theme Light` for the light set or `-NoBuild` to reuse a current preview
 build. The command prints each PNG path and closes its preview when done.
 
+On Linux, `scripts/linux-e2e/history-render.sh` starts the populated History
+preview under a fresh Xvfb display and checks that the chart region contains
+rendered pixels. It sends no input and does not resize the window. It needs
+`xvfb-run`, ImageMagick (`import` and `convert`), `xdotool`, and `timeout`; by
+default it uses `target/ui-preview/volty`, or you can pass another prebuilt executable:
+
+```sh
+cargo build --locked --profile ui-preview -p volty-tray --features ui-preview
+scripts/linux-e2e/history-render.sh
+scripts/linux-e2e/history-render.sh /path/to/volty
+```
+
+The render wait is bounded. This check is useful on Linux builders where the
+native preview can remain on “Loading history…” even though its window opened.
+
 `Typography` compares the current Inter treatment with Verdana and other
 weights, sizes, contrasts, and fonts using the selected theme.
 
