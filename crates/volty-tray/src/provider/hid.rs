@@ -1,6 +1,6 @@
 use super::name_cache::NameCache;
 use crate::state::DeviceState;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{HashMap, HashSet};
 use std::ffi::CString;
 use volty_battery::{
     trace_enabled, BatteryProvider, DeviceId, DeviceLabel, ProviderEvent, ProviderPoll, ScanMode,
@@ -86,27 +86,30 @@ impl BatteryProvider for HidProvider {
             }
             true
         });
-        let mut physical = BTreeMap::new();
+        let mut probes = Vec::new();
         for (interface, key) in interfaces.iter().zip(&keys) {
-            self.poll_interface(interface, key, mode, sink, &mut outcome, &mut physical)?;
+            self.plan_interface(interface, key, mode, sink, &mut outcome, &mut probes)?;
         }
-        for reading in physical.into_values() {
-            sink(ProviderEvent::Reading(reading))?;
-            outcome.readings += 1;
+        // Prefer wired G502 readings, then remembered slots across all receivers.
+        // Stable ordering preserves recency within each receiver.
+        probes.sort_by_key(SlotProbe::priority);
+        let mut reported = HashSet::new();
+        for probe in probes {
+            self.query_slot(&probe, sink, &mut outcome, &mut reported)?;
         }
         Ok(outcome)
     }
 }
 
 impl HidProvider {
-    fn poll_interface(
+    fn plan_interface<'a>(
         &mut self,
-        interface: &HidInterfaceInfo,
-        key: &str,
+        interface: &'a HidInterfaceInfo,
+        key: &'a str,
         mode: ScanMode,
         sink: Sink<'_>,
         outcome: &mut ProviderPoll,
-        physical: &mut PhysicalReadings,
+        probes: &mut Vec<SlotProbe<'a>>,
     ) -> Result<(), SinkClosed> {
         match resolve_hid_device(interface) {
             Ok(Some(device)) => {
@@ -116,7 +119,7 @@ impl HidProvider {
                     .product_string
                     .as_deref()
                     .filter(|name| !name.trim().is_empty())
-                    .map_or_else(|| device.name().to_owned(), str::to_owned);
+                    .unwrap_or_else(|| device.name());
                 if trace_enabled() {
                     sink(ProviderEvent::Trace(format!(
                         "HID discovery matched {fallback_name:?} to {} using {} (VID=0x{:04x}, PID=0x{:04x}, usage_page={:?}, usage={:?}, interface={})",
@@ -132,16 +135,15 @@ impl HidProvider {
                 let (known_indices, device_indices) =
                     self.device_indices(key, protocol.device_indices(interface), mode, sink)?;
                 for device_index in device_indices {
-                    let probe = SlotProbe {
+                    probes.push(SlotProbe {
                         interface,
                         protocol,
-                        fallback_name: &fallback_name,
+                        fallback_name,
                         key,
                         device_index,
                         was_known_slot: known_indices.contains(&device_index),
                         mode,
-                    };
-                    self.query_slot(&probe, sink, outcome, physical)?;
+                    });
                 }
                 Ok(())
             }
@@ -204,23 +206,7 @@ impl HidProvider {
         let device_indices = if mode == ScanMode::Refresh && !known_indices.is_empty() {
             known_indices.clone()
         } else {
-            match self
-                .state
-                .as_ref()
-                .map(|state| state.ordered_device_indices(key, candidates))
-            {
-                Some(Ok(indices)) => indices,
-                Some(Err(error)) => {
-                    self.disable_state(
-                        &format!(
-                            "Could not read discovery state; continuing with a full scan: {error}"
-                        ),
-                        sink,
-                    )?;
-                    candidates.to_vec()
-                }
-                None => candidates.to_vec(),
-            }
+            DeviceState::ordered_device_indices(&known_indices, candidates)
         };
         Ok((known_indices, device_indices))
     }
@@ -235,7 +221,7 @@ impl HidProvider {
         probe: &SlotProbe<'_>,
         sink: Sink<'_>,
         outcome: &mut ProviderPoll,
-        physical: &mut PhysicalReadings,
+        reported: &mut HashSet<DeviceId>,
     ) -> Result<(), SinkClosed> {
         let id = hid_device_id(probe.key, probe.device_index);
         if self
@@ -289,10 +275,9 @@ impl HidProvider {
                         label: label.clone(),
                         battery,
                     };
-                    let direct =
-                        is_direct_only_hidpp(probe.interface.vendor_id, probe.interface.product_id);
-                    if direct || !physical.contains_key(&reading.id) {
-                        physical.insert(reading.id.clone(), reading);
+                    if reported.insert(reading.id.clone()) {
+                        sink(ProviderEvent::Reading(reading))?;
+                        outcome.readings += 1;
                     }
                 } else {
                     sink(ProviderEvent::Reading(SourceReading {
@@ -354,7 +339,14 @@ impl HidProvider {
     }
 }
 
-type PhysicalReadings = BTreeMap<DeviceId, SourceReading>;
+impl SlotProbe<'_> {
+    fn priority(&self) -> (bool, bool) {
+        (
+            !is_direct_only_hidpp(self.interface.vendor_id, self.interface.product_id),
+            !self.was_known_slot,
+        )
+    }
+}
 
 struct SlotProbe<'a> {
     interface: &'a HidInterfaceInfo,
@@ -369,6 +361,61 @@ struct SlotProbe<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn discovery_prioritizes_wired_then_persisted_slots_across_receivers() {
+        let path =
+            std::env::temp_dir().join(format!("volty-probes-{}.sqlite3", std::process::id()));
+        {
+            let mut state = DeviceState::open(&path).unwrap();
+            state.record("second", 2).unwrap();
+            state.record("second", 4).unwrap();
+        }
+        let mut provider = HidProvider::new(Some(DeviceState::open(&path).unwrap()));
+        let receiver = HidInterfaceInfo {
+            vendor_id: 0x046d,
+            product_id: 0xc547,
+            usage_page: Some(0xff00),
+            usage: Some(2),
+            interface_number: 2,
+            release_number: 0,
+            bus_type: "USB".into(),
+            manufacturer_string: None,
+            product_string: None,
+            serial_number: None,
+            path: CString::default(),
+        };
+        let wired = HidInterfaceInfo {
+            product_id: 0xc095,
+            ..receiver.clone()
+        };
+        let mut probes = Vec::new();
+        for (key, interface) in [
+            ("first", &receiver),
+            ("second", &receiver),
+            ("wired", &wired),
+        ] {
+            provider
+                .plan_interface(
+                    interface,
+                    key,
+                    ScanMode::Discover,
+                    &mut |_| Ok(()),
+                    &mut ProviderPoll::default(),
+                    &mut probes,
+                )
+                .unwrap();
+        }
+        probes.sort_by_key(SlotProbe::priority);
+        let order: Vec<_> = probes.iter().map(|p| (p.key, p.device_index)).collect();
+        assert_eq!(
+            &order[..3],
+            &[("wired", 0xff), ("second", 4), ("second", 2)]
+        );
+        assert_eq!(order.len(), 15);
+        drop(provider);
+        std::fs::remove_file(path).unwrap();
+    }
 
     #[test]
     fn device_ids_are_source_tagged_and_slot_specific() {
