@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Linux now opens the native dashboard, settings, and About windows on Wayland and X11. The tray and `volty dashboard` show live readings without exporting HTML.
 
-## [1.0.0-linux-rc.1] - 2026-12-13
+## [1.0.0-linux-rc.2] - 2026-12-13
 
 ### Added
 
