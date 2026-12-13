@@ -1,12 +1,28 @@
 # Configuration and local data
 
-Volty stores settings per Windows user and does not require administrator
-privileges. Choose **Settings...** from the tray icon to edit alert levels,
-notification timing, tray icon appearance, the device shown in the tray, and
-whether Volty starts with Windows. Use **Send a test notification** to check
-that Windows notifications are working. For polling intervals, log detail,
-custom battery colors, and other advanced options, choose **Show Advanced
-Options → Open Configuration** to create or open
+Open **Settings** from the tray or run `volty settings`. Set notification
+thresholds and repeat timing under **Battery alerts**. Use **Appearance & tray**
+to choose an icon style and device. Under **Battery colors**, pick a color
+or enter a six-digit hex value and check both tray previews before saving.
+**Startup** controls sign-in for the current user.
+
+## Linux files and polling
+
+Volty saves `config.toml` in `$XDG_CONFIG_HOME/volty` (default
+`~/.config/volty`). The startup setting manages
+`$XDG_CONFIG_HOME/autostart/volty.desktop`. The tray stores device preferences
+in `device-state.sqlite3` and readings in `battery-history.sqlite3` under
+`$XDG_STATE_HOME/volty` (default `~/.local/state/volty`).
+
+The Linux tray polls every 30 seconds and runs discovery once a minute.
+**Refresh now** requests an immediate poll. A missing reading is marked stale
+and drops out of the tray after 90 seconds without an update. The Windows
+polling, retry, stale and log settings below do not change these Linux timings.
+For source and permission checks, see [Linux desktop](diagnostics.md#linux-desktop).
+
+## Windows configuration
+
+Choose **Show Advanced Options → Open Configuration** to create or open
 `%APPDATA%\Volty\config.toml`. Volty watches the file for changes, and
 **Discover Devices Now** also reloads it. If a new configuration is invalid,
 Volty reports the error and keeps the last valid settings active.
@@ -14,7 +30,7 @@ Volty reports the error and keeps the last valid settings active.
 ```toml
 low_battery_thresholds = [20, 10, 5] # 1-100 percent; normalized and deduplicated
 low_battery_cooldown_minutes = 120 # repeat interval after the lowest threshold; 0 disables repeats
-poll_interval_seconds = 120 # 10-3600 seconds after a successful reading
+poll_interval_seconds = 5 # 5-3600 seconds after a successful reading
 retry_interval_seconds = 15 # 5-300 seconds after an error
 battery_eta_window_minutes = 10 # 1-180 minutes of discharge history
 stale_after_minutes = 15 # 1-1440 minutes without a fresh reading before marking stale
@@ -68,13 +84,13 @@ was running and watching the device. After restart this may provide an ETA once
 at least an hour and two percentage points of discharge have been observed;
 the recent-window estimate takes over when available.
 
-Tray labels show last-seen age after one minute and mark a reading `stale` after
+On Windows, tray labels show last-seen age after one minute and mark a reading `stale` after
 `stale_after_minutes` without a fresh reading. Labels refresh about once a
 minute, so a sleeping or disconnected device is not presented as live.
 
 ## Logs
 
-Choose **Show Advanced Options → Open Log File** to open the current daily log
+On Windows, choose **Show Advanced Options → Open Log File** to open the current daily log
 under `%APPDATA%\Volty`. Files are named `volty-YYYY-MM-DD.log`, rotate at 5 MiB
 with one `.1` backup, and are retained for seven days. The default `info` level
 records lifecycle events and errors; `debug` adds successful battery readings;
@@ -83,13 +99,13 @@ configuration reloads.
 
 ## Battery history
 
-Monitored-device samples are stored locally in
-`%LOCALAPPDATA%\Volty\battery-history.sqlite3`. Samples are appended when a
+Monitored-device samples are stored in the Linux state directory described above
+or in `%LOCALAPPDATA%\Volty\battery-history.sqlite3` on Windows. Samples are appended when a
 reading changes or at least five minutes have passed since its previous sample.
 Entries older than 30 days are pruned automatically. Recording failures are
 logged and do not interrupt polling. The database is never uploaded.
 
-The native dashboard can pause or resume history recording for one device
+In the full build, **Settings → Manage data** can pause or resume recording for one device
 without changing whether Volty monitors it. Its per-device history cleanup
 removes stored samples; **Forget all Volty data** also clears that device's
 Volty-owned monitoring, notification, rate, and pinned-device preferences.
@@ -104,7 +120,7 @@ volty history --device receiver
 volty history --csv > battery-history.csv
 ```
 
-The default view covers seven days and reports sample count, first and last
+The `volty history` command defaults to seven days and reports sample count, first and last
 timestamps (UTC), latest/minimum/maximum percentage, and an estimated discharge
 rate when enough decreasing readings are available. `--device` filters by a
 case-insensitive substring of device identity or name; `--database <path>` reads

@@ -23,7 +23,7 @@ gpui = { git = "https://github.com/zed-industries/gpui", rev = "fec8316f3b2a38c5
 gpui_platform = { git = "https://github.com/zed-industries/gpui", rev = "fec8316f3b2a38c5b6b5c75c4b19c287a7114b04" }
 
 [workspace.package]
-version = "1.0.0-linux-rc.3"
+version = "1.1.0"
 edition = "2021"
 license = "MIT"
 rust-version = "1.100.0"

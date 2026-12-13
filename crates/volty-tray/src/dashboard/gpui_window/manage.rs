@@ -55,7 +55,7 @@ impl Dashboard {
         let Some(snapshot) = self.snapshot.as_ref() else {
             return div()
                 .p_6()
-                .child(heading("Manage data", Heading::Page))
+                .child(heading("Manage data", Heading::Section))
                 .child(caption("Loading history…", p));
         };
         let inventory = &snapshot.data.inventory;
@@ -159,7 +159,7 @@ impl Dashboard {
                             }),
                     )
                     .child(div().flex_1())
-                    .child(Input::new(query).w(px(240.)).bg(p.canvas)),
+                    .child(Input::new(query).w(px(240.)).min_w_0().bg(p.canvas)),
             )
             .child(
                 div()
@@ -169,7 +169,7 @@ impl Dashboard {
                     .px_2()
                     .border_b(rule_width)
                     .border_color(p.border)
-                    .child(div().flex_1().child(sort_header(0, "Device")))
+                    .child(div().flex_1().flex().child(sort_header(0, "Device")))
                     .child(
                         div()
                             .w(px(READINGS_WIDTH))
@@ -181,6 +181,7 @@ impl Dashboard {
                     .child(
                         div()
                             .w(px(LAST_READING_WIDTH))
+                            .flex()
                             .child(sort_header(2, "Last reading")),
                     ),
             )
@@ -531,8 +532,7 @@ impl Dashboard {
                 .id("manage-scroll")
                 .size_full()
                 .overflow_y_scroll()
-                .px_6()
-                .py_4()
+                .p_4()
                 .flex()
                 .flex_col()
                 .gap(SECTION_GAP)
@@ -540,7 +540,7 @@ impl Dashboard {
                     div()
                         .flex()
                         .flex_col()
-                        .child(heading("Manage data", Heading::Page))
+                        .child(heading("Manage data", Heading::Section))
                         .child(caption(
                             format!(
                                 "{} recorded readings · {} devices",

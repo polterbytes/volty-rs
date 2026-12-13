@@ -23,10 +23,15 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Install packaging dependencies
         run: sudo apt-get update && sudo apt-get install -y desktop-file-utils dpkg-dev jq libdbus-1-dev libudev-dev libxkbcommon-x11-dev libwayland-dev libfontconfig-dev libvulkan-dev pkg-config
-      - name: Build package
-        run: bash scripts/build-deb.sh dist "$GITHUB_REF_NAME"
+      - name: Build full and tray-only packages
+        run: |
+          bash scripts/build-deb.sh dist "$GITHUB_REF_NAME"
+          bash scripts/build-deb.sh dist "$GITHUB_REF_NAME" tray-only
       - name: Smoke test package
-        run: bash scripts/smoke-deb.sh dist/*.deb
+        run: |
+          for package in dist/*.deb; do
+            bash scripts/smoke-deb.sh "$package"
+          done
       - uses: actions/upload-artifact@v7
         with:
           name: linux-amd64-deb
@@ -168,6 +173,8 @@ jobs:
           $assets = @(
             (Join-Path $dist "Volty-$env:GITHUB_REF_NAME-linux-amd64.deb")
             (Join-Path $dist "Volty-$env:GITHUB_REF_NAME-linux-amd64.deb.sha256")
+            (Join-Path $dist "Volty-$env:GITHUB_REF_NAME-linux-amd64-tray-only.deb")
+            (Join-Path $dist "Volty-$env:GITHUB_REF_NAME-linux-amd64-tray-only.deb.sha256")
           )
           if (-not $linuxCandidate) {
             $assetName = "Volty-$env:GITHUB_REF_NAME-x86_64-pc-windows-msvc.exe"

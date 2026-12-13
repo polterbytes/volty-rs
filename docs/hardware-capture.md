@@ -221,7 +221,7 @@ addresses, object paths, and raw service errors. Run
 Builds using the Linux hidraw backend require `libudev-dev` and `pkg-config`
 on Debian and Ubuntu.
 
-The Debian package installs `70-volty-hidraw.rules`. For a source build,
+Both Debian packages and the Arch recipe install `70-volty-hidraw.rules`. For a source build,
 install that file from `packaging/linux/` into `/etc/udev/rules.d/`, reload
 the rules with `sudo udevadm control --reload-rules`, and reconnect the devices
 when convenient. The rule grants the active local seat access to hidraw nodes
@@ -235,6 +235,6 @@ reconnect, charging, and suspend/resume. Check the connected Bluetooth headset
 through the OS provider and record the source it reports. Inspect and replay
 the captures locally and review them before sharing.
 
-Debian WSL had no `/dev/hidraw*` devices during implementation. Wired,
-LIGHTSPEED, and Bluetooth headset behavior still needs validation on a Linux
-desktop with the hardware attached.
+The Linux integration tests use simulated devices. To validate a specific
+model or connection, run the checks above on a Linux desktop with the
+hardware attached.

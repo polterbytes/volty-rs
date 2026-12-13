@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-13
+
+### Added
+
+- Linux desktop support on Wayland and X11. Monitor supported peripherals through Logitech HID++, UPower, BlueZ and kernel power supplies. The tray records local history, sends low-battery notifications and can start at sign-in.
+- Choose the full or tray-only Ubuntu 24.04 amd64 package. Both include Settings, About, hardware capture and replay. The full package adds the interactive dashboard and data management. An Arch Linux package recipe is available for Arch and Omarchy.
+- Run `volty status` on Linux to see each battery reading and its source. Open Settings directly from the tray menu.
+- Pick low, medium and high battery colors from swatches or enter hex values. Preview the color gradient and tray icon before saving.
+
+### Changed
+
+- Battery history opens in **Auto**. It fits the selected device’s latest week of recorded data, even if the device has been offline for weeks. Select **24h**, **7d**, **30d** or **All** for a fixed range.
+- Find device monitoring, recording preferences and cleanup under **Settings → Manage data**. Settings now aligns labels and controls consistently at narrow and wide window sizes.
+- Windows checks battery sources in parallel and tries wired devices and previously used receiver slots first to show initial readings sooner.
+- The Microsoft Store edition exits cleanly when an update needs its files and registers with Windows to restart after the update.
+
+### Fixed
+
+- A Logitech G502 X PLUS connected over LIGHTSPEED appears once when both HID++ and UPower report it on Linux.
+- The X11 dashboard displays its initial history and refreshes without requiring mouse movement or a window resize.
+
 ## [1.0.0-linux-rc.3] - 2026-12-13
 
 ### Fixed

@@ -10,10 +10,11 @@ HID battery reports, coarse XInput battery levels, and Bluetooth battery data
 when Windows exposes a supported source. Bluetooth is enabled in the default
 tray build; validated examples and limitations are listed in the device guide.
 
-The [Linux desktop beta](installation.md#ubuntu-2404-lts) reads peripheral
+The [Linux desktop build](installation.md#ubuntu-2404-lts) reads peripheral
 batteries from UPower, BlueZ, kernel power supplies, and Logitech HID++.
 The CLI shows the source for each reading. The desktop tray adds local
-history, low-battery notifications, and the native battery dashboard.
+history and low-battery notifications. The full package opens the native
+dashboard on Wayland or X11. The tray-only package opens Settings instead.
 
 Volty is a hobby project with limited hardware validation. Device support and
 battery readings are best-effort; Volty is not production-ready and is not
@@ -30,26 +31,26 @@ affiliated with Logitech.
 
 ## At a glance
 
-- Windows 10/11, 64-bit x86; standalone executable, no installer.
+- Windows 10/11 on x64, Ubuntu 24.04 LTS on amd64 and a build recipe for Arch Linux.
 - The native Rust tray app used **about 4 MiB of private RAM** in a Windows
   measurement of Volty 0.17.0. The native dashboard runs in a separate process that exits when the window closes.
   See [memory footprint](diagnostics.md#memory-footprint).
 - Theme-aware battery tray icon and menu, per-device monitoring, configurable
   low-battery alerts, estimated time remaining, and local history.
-- Left-click the tray icon to open the native battery-history dashboard.
+- Click the tray icon to open Battery history in the full build or Settings in the tray-only build.
   Right-click for device stats and other actions.
 - Hardware captures can be inspected and replayed locally; Volty never uploads
   diagnostics automatically.
-- The default build monitors HID devices, XInput gamepads, and Bluetooth
+- The default Windows build monitors HID devices, XInput gamepads, and Bluetooth
   devices when Windows exposes a supported battery source.
 
 ## Battery history dashboard
 
 The summary-first dashboard shows tracked devices, data points, online status,
 and per-device battery level, estimated remaining time, drain rate, and history
-charts. Filter the view by device or search for a device name or identity. Its
-colors follow the Windows light or dark appearance. Open it by left-clicking the
-tray icon or run `volty dashboard`; see
+charts. Filter the view by device or search for a device name or identity. **Auto** fits the selected device’s recent readings, including older offline
+sessions. Find cleanup and recording controls under **Settings → Manage data**.
+Open the dashboard from the full build’s tray icon or run `volty dashboard`. See
 [dashboard options and details](diagnostics.md#battery-history-dashboard).
 Dashboard data stays on your device.
 

@@ -14,7 +14,7 @@
 
 <p align="center">
   <a href="docs/device-support.md#tested-devices">Check your device model</a> ·
-  <a href="https://github.com/polterbytes/volty-rs/releases/latest">Download for Windows</a> ·
+  <a href="https://github.com/polterbytes/volty-rs/releases/latest">Download for Windows and Linux</a> ·
   <a href="https://polterbytes.github.io/volty-rs/">Documentation</a>
 </p>
 
@@ -35,10 +35,10 @@ The native Windows tray app is optimized to stay small. Volty 0.17.0 used
 dashboard runs in a separate native process that exits when you close it.
 See the [memory measurements](docs/diagnostics.md#memory-footprint).
 
-- **Hover** over the tray icon for each device’s charge and estimated time remaining, when available.
-- **Left-click** to open the battery history dashboard and see how quickly your devices drain.
-- **Right-click** to choose which devices to monitor, change the tray display, or configure alerts.
-- **Get a Windows notification** at 20%, 10%, and 5% by default.
+- **Hover** over the Windows tray icon for each device’s charge and estimated time remaining, when available.
+- **Left-click** to open Battery history in the full build or Settings in the tray-only build.
+- **Right-click** and choose **Settings** to change the tray display or configure alerts.
+- **Get a low-battery notification** at 20%, 10%, and 5% by default.
 
 Battery readings and history stay on your PC.
 
@@ -61,12 +61,17 @@ On a fresh Windows install, you may need to install it yourself. [Microsoft Visu
 If the tray icon is hidden, open **Show hidden icons** on the Windows taskbar.
 The WinGet community package is [pending approval](https://github.com/microsoft/winget-pkgs/pull/484253).
 
-### Linux beta
+### Linux
 
-The Linux desktop beta targets Ubuntu 24.04 LTS on amd64. Use `volty dashboard` for native history and device management on Wayland or X11. Run `volty status`
-to check which devices report a battery on your system, or `volty tray` to
-start recording history and receiving alerts. See the
-[Linux installation instructions](docs/installation.md#ubuntu-2404-lts).
+Download the [Ubuntu 24.04 LTS amd64 packages](https://github.com/polterbytes/volty-rs/releases/latest)
+or build the [Arch Linux and Omarchy package](docs/installation.md#arch-linux-and-omarchy).
+Choose **full** for the native battery dashboard and **Settings → Manage data**.
+Choose **tray-only** for monitoring, alerts, local history and Settings without the dashboard.
+
+Run `volty status` to see current readings and their sources. Start `volty tray`
+to record history and receive alerts. The tray needs StatusNotifierItem support.
+Native windows use Wayland or X11 and require Vulkan.
+See [Linux installation and setup](docs/installation.md#ubuntu-2404-lts).
 
 ## Device support
 
@@ -79,8 +84,8 @@ The **Logitech G502 X PLUS** reports battery percentage and charging status
 over both USB and the LIGHTSPEED receiver. Volty uses the mouse's HID++ unit
 ID to show both connections as one device with a single battery history.
 
-If a device is missing, make sure it’s on and connected, then right-click the
-tray icon and select **Show Advanced Options → Discover Devices Now**. See the
+If a device is missing, check its connection. On Linux, select **Refresh now**
+in the tray menu. On Windows, select **Show Advanced Options → Discover Devices Now**. See the
 [troubleshooting guide](docs/diagnostics.md) for more help.
 
 ## Build from source

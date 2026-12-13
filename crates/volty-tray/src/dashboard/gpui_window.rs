@@ -614,13 +614,13 @@ impl Render for Dashboard {
                 header.children(
                     [
                         (Page::History, "Battery history", "icons/history.svg"),
-                        (Page::Manage, "Manage data", "icons/data.svg"),
                         (Page::Settings, "Settings", "icons/settings.svg"),
                     ]
                     .into_iter()
                     .filter(|(page, _, _)| page.is_available())
                     .map(|(page, label, glyph)| {
-                        let active = self.page == page;
+                        let active = self.page == page
+                            || (page == Page::Settings && self.page == Page::Manage);
                         let ink = if active {
                             palette.accent
                         } else {
@@ -688,8 +688,7 @@ impl Render for Dashboard {
         }
         let content = match self.page {
             Page::History => self.history_page(palette, window, cx),
-            Page::Manage => self.manage_page(palette, window, cx),
-            Page::Settings | Page::About => self.settings_page(palette, window, cx),
+            Page::Manage | Page::Settings | Page::About => self.settings_page(palette, window, cx),
         };
         root.child(header)
             .when_some(

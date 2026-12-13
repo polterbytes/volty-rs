@@ -21,7 +21,6 @@ use crate::{
 use super::model::{build_data, DashboardData, DashboardInventoryDevice, DashboardSettings};
 
 const SECONDS_PER_DAY: i64 = 86_400;
-const MAX_DASHBOARD_DAYS: u32 = u32::MAX;
 const MAX_CLEANUP_DAYS: u32 = 30;
 
 pub(super) struct DashboardBackend {
@@ -99,12 +98,16 @@ impl DashboardBackend {
         &self,
         days: u32,
     ) -> Result<DashboardData, Box<dyn std::error::Error>> {
-        validate_days(days, MAX_DASHBOARD_DAYS)?;
         let generated_at = unix_now()?;
-        let window_start =
-            generated_at.saturating_sub(i64::from(days).saturating_mul(SECONDS_PER_DAY));
+        let window_start = if days == super::AUTO_DAYS {
+            i64::MIN
+        } else {
+            generated_at.saturating_sub(i64::from(days) * SECONDS_PER_DAY)
+        };
         let history = open_history_for_read(&self.history_path)?;
         let samples = match history.as_ref() {
+            Some(store) if days == super::AUTO_DAYS => store
+                .recent_device_samples(i64::from(super::AUTO_LOOKBACK_DAYS) * SECONDS_PER_DAY)?,
             Some(store) => store.samples_since(window_start)?,
             None => Vec::new(),
         };

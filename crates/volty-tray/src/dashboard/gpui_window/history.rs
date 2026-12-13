@@ -42,6 +42,7 @@ use crate::dashboard::{
         platform,
         worker::Export,
     },
+    AUTO_DAYS,
 };
 
 #[derive(Default)]
@@ -212,6 +213,15 @@ struct ReadingsKey {
     interval: TimeRange,
 }
 
+fn fit_history(full: TimeRange, first: i64, now: i64) -> TimeRange {
+    let elapsed = now.saturating_sub(first);
+    let span = elapsed.saturating_add(elapsed / 20).max(900);
+    TimeRange {
+        start: full.start.max(now.saturating_sub(span)),
+        ..full
+    }
+}
+
 impl State {
     pub(super) fn new() -> Self {
         Self {
@@ -312,7 +322,14 @@ impl State {
             .max()
             .unwrap_or(snapshot.data.generated_at);
         let generated = snapshot.data.generated_at.max(latest);
-        let start = if snapshot.data.window_days == u32::MAX {
+        let auto = snapshot.data.window_days == AUTO_DAYS;
+        let start = if auto {
+            visible()
+                .map(|d| d.first_at)
+                .min()
+                .unwrap_or(latest)
+                .saturating_sub(SECONDS_PER_DAY)
+        } else if snapshot.data.window_days == u32::MAX {
             visible().map(|d| d.first_at).min().unwrap_or(latest)
         } else {
             snapshot.data.generated_at - i64::from(snapshot.data.window_days) * SECONDS_PER_DAY
@@ -336,7 +353,28 @@ impl State {
                 end: zoom.end.min(end),
             })
             .filter(|zoom| zoom.start < zoom.end)
-            .unwrap_or(full);
+            .unwrap_or_else(|| {
+                if !auto {
+                    return full;
+                }
+                let Some(device) = visible()
+                    .find(|d| Some(&d.identity) == self.focused.as_ref())
+                    .or_else(|| visible().max_by_key(|d| d.last_at))
+                else {
+                    return full;
+                };
+                let last = if device.online {
+                    generated
+                } else {
+                    device.last_at
+                };
+                let mut fitted = fit_history(full, device.first_at, last);
+                if projections.is_empty() {
+                    fitted.end =
+                        generated.min(last.saturating_add(((last - fitted.start) / 20).max(1)));
+                }
+                fitted
+            });
         (full, range)
     }
 
@@ -990,6 +1028,12 @@ impl Dashboard {
     fn focus_history_device(&mut self, identity: &str, cx: &mut Context<Self>) {
         if self.history.focused.as_deref() != Some(identity) {
             self.history.focused = Some(identity.to_owned());
+            if self.days == AUTO_DAYS {
+                self.history.compared.insert(identity.to_owned());
+                self.history.zoom = None;
+                self.history.selection = None;
+                self.history.interval_readings = false;
+            }
             cx.notify();
         }
     }
@@ -1168,7 +1212,9 @@ impl Dashboard {
                                 "Time online",
                                 recorded.map(|i| human_duration(snapshot.charts[i].online_seconds)),
                                 device.map(|d| {
-                                    let period = if snapshot.data.window_days == u32::MAX {
+                                    let period = if snapshot.data.window_days == AUTO_DAYS {
+                                        "in recent history".to_owned()
+                                    } else if snapshot.data.window_days == u32::MAX {
                                         "of recorded history".to_owned()
                                     } else {
                                         format!("of {}d", snapshot.data.window_days)
@@ -1362,52 +1408,63 @@ impl Dashboard {
 
             menu
         });
-        let toolbar = div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap_x(SECTION_GAP)
-            .gap_y_2()
-            .child(
-                heading("Battery trend", Heading::Section)
-                    .flex_1()
-                    .min_w(px(110.)),
-            )
-            .child(history_track(p).children(
-                [(1, "24h"), (7, "7d"), (30, "30d"), (u32::MAX, "All")].map(|(days, label)| {
-                    history_segment(format!("days-{days}"), label, p, self.days == days, cx)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if this.days != days {
-                                this.days = days;
-                                this.history.zoom = None;
-                                this.history.selection = None;
-                                this.history.interval_readings = false;
-                                if let Some(inspector) = &this.history.inspector {
-                                    inspector
-                                        .update(cx, |inspector, cx| inspector.set_cursor(None, cx));
-                                }
-                                this.refresh();
-                                cx.notify();
-                            }
-                        }))
-                }),
-            ))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(caption("Forecast", p))
-                    .child(
-                        toggle("forecast", self.history.forecast_enabled, true, p, cx).on_click(
-                            cx.listener(|this, _, _, cx| {
-                                this.history.forecast_enabled = !this.history.forecast_enabled;
-                                cx.notify();
-                            }),
-                        ),
+        let toolbar =
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_x(SECTION_GAP)
+                .gap_y_2()
+                .child(
+                    heading("Battery trend", Heading::Section)
+                        .flex_1()
+                        .min_w(px(110.)),
+                )
+                .child(
+                    history_track(p).children(
+                        [
+                            (AUTO_DAYS, "Auto"),
+                            (1, "24h"),
+                            (7, "7d"),
+                            (30, "30d"),
+                            (u32::MAX, "All"),
+                        ]
+                        .map(|(days, label)| {
+                            let selected = self.days == days;
+                            history_segment(format!("days-{label}"), label, p, selected, cx)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    if !selected || this.history.zoom.is_some() {
+                                        this.days = days;
+                                        this.history.zoom = None;
+                                        this.history.selection = None;
+                                        this.history.interval_readings = false;
+                                        if let Some(inspector) = &this.history.inspector {
+                                            inspector.update(cx, |inspector, cx| {
+                                                inspector.set_cursor(None, cx)
+                                            });
+                                        }
+                                        this.refresh();
+                                        cx.notify();
+                                    }
+                                }))
+                        }),
                     ),
-            )
-            .child(view_menu);
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(caption("Forecast", p))
+                        .child(
+                            toggle("forecast", self.history.forecast_enabled, true, p, cx)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.history.forecast_enabled = !this.history.forecast_enabled;
+                                    cx.notify();
+                                })),
+                        ),
+                )
+                .child(view_menu);
         let plot = self.plot_element(snapshot, &visible, viewport, p, window, cx);
         divided_section(p)
             .relative()
@@ -2122,6 +2179,61 @@ fn series_color(index: usize, dark: bool) -> Hsla {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn auto_range_fits_recent_history_and_keeps_forecast() {
+        let full = TimeRange {
+            start: 0,
+            end: 12_000,
+        };
+        assert_eq!(fit_history(full, 7_000, 10_000).start, 6_850);
+        assert_eq!(fit_history(full, 10_000, 10_000).start, 9_100);
+        assert_eq!(fit_history(full, 100, 10_000).start, 0);
+        assert_eq!(fit_history(full, 7_000, 10_000).end, full.end);
+    }
+
+    #[test]
+    fn auto_fits_inactive_mouse_even_with_a_current_comparison() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("history.sqlite3");
+        drop(crate::history::HistoryStore::open(&path).unwrap());
+        let now = crate::history::unix_now().unwrap();
+        let last = now - 10 * SECONDS_PER_DAY;
+        rusqlite::Connection::open(&path)
+            .unwrap()
+            .execute(
+                "INSERT INTO samples (identity, name, recorded_at, percent, charging) VALUES
+                ('mouse', 'Mouse', ?1 - 691200, 80, 0),
+                ('mouse', 'Mouse', ?1 - 3000, 60, 0),
+                ('mouse', 'Mouse', ?1, 55, 0),
+                ('keyboard', 'Keyboard', ?2, 90, 0)",
+                [last, now],
+            )
+            .unwrap();
+        let backend = crate::dashboard::DashboardBackend::new(path, false);
+        let mut snapshot = Snapshot {
+            data: backend.get_history_data(AUTO_DAYS).unwrap(),
+            charts: vec![],
+            thresholds: vec![],
+            artifacts: None,
+        };
+        let mut state = State {
+            focused: Some("mouse".into()),
+            ..State::default()
+        };
+        state.install(&snapshot.data, None);
+        assert_eq!(state.compared.len(), 2);
+        let (full, fitted) = state.range(&snapshot, &[]);
+        assert!(full.end >= now);
+        assert_eq!(fitted.start, last - 3150);
+        assert!((last..=last + 160).contains(&fitted.end));
+        state.focused = Some("keyboard".into());
+        assert!(state.range(&snapshot, &[]).1.start >= now - 900);
+        snapshot.data = backend.get_history_data(7).unwrap();
+        assert_eq!(snapshot.data.devices.len(), 1);
+        let (_, fixed) = state.range(&snapshot, &[]);
+        assert_eq!(fixed.end - fixed.start, 7 * SECONDS_PER_DAY);
+    }
 
     #[test]
     fn readings_reuse_sorted_rows_until_the_included_devices_change() {

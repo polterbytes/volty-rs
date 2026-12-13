@@ -21,7 +21,9 @@ use std::{error::Error, io, path::PathBuf};
 use crate::history::HistoryStore;
 use management::DashboardBackend;
 
-const DEFAULT_DAYS: u32 = 7;
+// Explicit --days values start at one. Auto anchors each device to its own last reading.
+const AUTO_DAYS: u32 = 0;
+const AUTO_LOOKBACK_DAYS: u32 = 7;
 
 const DASHBOARD_USAGE: &str =
     "Usage: volty dashboard [--settings | --about] [--days N] [--database PATH]
@@ -31,7 +33,7 @@ Opens the native battery history dashboard.
 Options:
   --settings       Open native settings
   --about          Open About Volty
-  --days N          Number of days to include (default 7)
+  --days N          Fixed number of days to include (default: fit recent device history)
   --database PATH   Open a specific SQLite database in read-only mode";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -45,7 +47,7 @@ struct DashboardOptions {
 impl Default for DashboardOptions {
     fn default() -> Self {
         Self {
-            days: DEFAULT_DAYS,
+            days: AUTO_DAYS,
             database: None,
             page: Page::History,
             help: false,
@@ -66,7 +68,7 @@ pub fn run_cli(args: &[String]) -> Result<(), Box<dyn Error>> {
 }
 
 pub(crate) fn open_local_window(page: Page) -> Result<(), Box<dyn Error>> {
-    open_window(page, DEFAULT_DAYS, None)
+    open_window(page, AUTO_DAYS, None)
 }
 
 fn open_window(page: Page, days: u32, database: Option<PathBuf>) -> Result<(), Box<dyn Error>> {

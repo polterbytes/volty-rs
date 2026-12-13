@@ -207,10 +207,6 @@ impl AssetSource for ControlIcons {
 const ICONS: &[(&str, &str)] = &[
     ("icons/history.svg", "M3 4v16h18M6 15l5-6 4 3 6-8"),
     (
-        "icons/data.svg",
-        "M4 6a8 3 0 1 0 16 0 8 3 0 1 0-16 0v12a8 3 0 0 0 16 0V6M4 12a8 3 0 0 0 16 0",
-    ),
-    (
         "icons/settings.svg",
         "M3 7h3m6 0h9M3 17h9m6 0h3M6 7a3 3 0 1 0 6 0 3 3 0 1 0-6 0m6 10a3 3 0 1 0 6 0 3 3 0 1 0-6 0",
     ),

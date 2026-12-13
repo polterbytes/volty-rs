@@ -155,11 +155,7 @@ pub(crate) fn run(args: &[String]) -> Result<(), Box<dyn Error>> {
     let backend = DashboardBackend::preview(profile.0.clone());
     gpui_window::open(
         backend,
-        if sparse {
-            u32::MAX
-        } else {
-            super::DEFAULT_DAYS
-        },
+        if sparse { u32::MAX } else { super::AUTO_DAYS },
         options.view.page(),
         Some(Preview {
             size: options.size,

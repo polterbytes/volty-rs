@@ -298,13 +298,38 @@ impl HistoryStore {
 
     /// Samples since a Unix timestamp, ordered by timestamp then identity.
     pub(crate) fn samples_since(&self, since: i64) -> Result<Vec<HistorySample>, Box<dyn Error>> {
-        let mut statement = self.connection.prepare(
+        self.query_samples(
             "SELECT identity, name, recorded_at, percent, charging, voltage_mv
              FROM samples
              WHERE recorded_at >= ?1
              ORDER BY recorded_at, identity, rowid",
-        )?;
-        let rows = statement.query_map([since], |row| {
+            since,
+        )
+    }
+
+    pub(crate) fn recent_device_samples(
+        &self,
+        span: i64,
+    ) -> Result<Vec<HistorySample>, Box<dyn Error>> {
+        self.query_samples(
+            "WITH latest AS (
+                 SELECT identity, MAX(recorded_at) AS last_at FROM samples GROUP BY identity
+             )
+             SELECT s.identity, s.name, s.recorded_at, s.percent, s.charging, s.voltage_mv
+             FROM latest JOIN samples s ON s.identity = latest.identity
+                AND s.recorded_at >= latest.last_at - ?1
+             ORDER BY s.recorded_at, s.identity, s.rowid",
+            span,
+        )
+    }
+
+    fn query_samples(
+        &self,
+        sql: &str,
+        timestamp_or_span: i64,
+    ) -> Result<Vec<HistorySample>, Box<dyn Error>> {
+        let mut statement = self.connection.prepare(sql)?;
+        let rows = statement.query_map([timestamp_or_span], |row| {
             Ok(HistorySample {
                 identity: row.get(0)?,
                 name: row.get(1)?,
