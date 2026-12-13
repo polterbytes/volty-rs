@@ -11,6 +11,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Linux now opens the native dashboard, settings, and About windows on Wayland and X11. The tray and `volty dashboard` show live readings without exporting HTML.
 
+## [1.0.0-linux-rc.1] - 2026-12-13
+
+### Added
+
+- Linux release candidate for Ubuntu 24.04 LTS amd64, with live device readings, a tray icon, low-battery notifications, local history, dashboard export, and hardware capture and replay.
+
+### Changed
+
+- Dashboard, Settings, and About open as native windows on Wayland and X11.
+
 ## [1.0.0] - 2026-12-12
 
 ### Breaking changes
