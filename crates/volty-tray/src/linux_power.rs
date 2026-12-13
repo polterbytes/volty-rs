@@ -135,13 +135,13 @@ fn percentage(value: Option<u8>) -> BatteryPercentage {
 }
 
 fn g502_usb_key(path: &Path) -> Option<String> {
-    // The USB hid-logitech-hidpp driver publishes the four bytes of DEVICE
-    // INFORMATION's unit ID as a hyphen-separated power_supply serial_number.
+    // The HID++ driver exposes the same unit serial on the wired mouse (C095)
+    // and the paired LIGHTSPEED child (4099), not on the shared receiver.
     let hid = path.parent()?.parent()?;
     let (hardware, _) = hid.file_name()?.to_str()?.split_once('.')?;
-    if !hardware.eq_ignore_ascii_case("0003:046d:c095")
-        || fs::read_link(hid.join("driver")).ok()?.file_name()? != "logitech-hidpp-device"
-    {
+    let is_g502 = hardware.eq_ignore_ascii_case("0003:046d:c095")
+        || hardware.eq_ignore_ascii_case("0003:046d:4099");
+    if !is_g502 || fs::read_link(hid.join("driver")).ok()?.file_name()? != "logitech-hidpp-device" {
         return None;
     }
     let serial = fs::read_to_string(path.join("serial_number")).ok()?;

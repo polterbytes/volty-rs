@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-linux-rc.3] - 2026-12-13
+
+### Fixed
+
+- Volty now shows one live battery reading for a Logitech G502 X PLUS connected over LIGHTSPEED when both HID++ and UPower report it.
+
 ### Changed
 
 - Linux now opens the native dashboard, settings, and About windows on Wayland and X11. The tray and `volty dashboard` show live readings without exporting HTML.
