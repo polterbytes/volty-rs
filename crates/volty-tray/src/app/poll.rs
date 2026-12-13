@@ -65,15 +65,50 @@ pub(super) fn poll_worker(
     results: &mpsc::Sender<PollUpdate>,
     poll_interval: Duration,
     retry_interval: Duration,
-    mut providers: Vec<Box<dyn BatteryProvider>>,
+    providers: Vec<Box<dyn BatteryProvider>>,
 ) {
-    poll_worker_with_query(
-        commands,
-        results,
-        poll_interval,
-        retry_interval,
-        move |results, full_scan| query_providers(results, &mut providers, full_scan),
-    );
+    thread::scope(|scope| {
+        let workers: Vec<_> = providers
+            .into_iter()
+            .map(|provider| ProviderWorker::start(scope, results, provider))
+            .collect();
+        poll_worker_with_query(
+            commands,
+            results,
+            poll_interval,
+            retry_interval,
+            |results, full_scan| query_providers(results, &workers, full_scan),
+        );
+    });
+}
+
+struct ProviderWorker {
+    requests: mpsc::Sender<ScanMode>,
+    outcomes: Receiver<Result<ProviderPoll, SinkClosed>>,
+}
+
+impl ProviderWorker {
+    // Keep each provider on one thread across polls. Bluetooth's WinRT
+    // apartment must stay initialized for the lifetime of the poller.
+    fn start<'s>(
+        scope: &'s thread::Scope<'s, '_>,
+        results: &'s mpsc::Sender<PollUpdate>,
+        mut provider: Box<dyn BatteryProvider>,
+    ) -> Self {
+        let (requests, modes) = mpsc::channel();
+        let (completed, outcomes) = mpsc::channel();
+        scope.spawn(move || {
+            let mut sink =
+                |event| send_update(results, PollUpdate::Event(event)).map_err(|_| SinkClosed);
+            for mode in modes {
+                let outcome = provider.poll(mode, &mut sink);
+                if completed.send(outcome).is_err() {
+                    break;
+                }
+            }
+        });
+        Self { requests, outcomes }
+    }
 }
 pub(super) fn poll_worker_with_query(
     commands: &mpsc::Receiver<PollCommand>,
@@ -140,9 +175,9 @@ fn send_update(
 
 const RECEIVER_DISCONNECTED: &str = "device polling result receiver disconnected";
 
-pub(super) fn query_providers(
+fn query_providers(
     results: &mpsc::Sender<PollUpdate>,
-    providers: &mut [Box<dyn BatteryProvider>],
+    workers: &[ProviderWorker],
     full_scan: bool,
 ) -> PollResult {
     let mode = if full_scan {
@@ -150,11 +185,20 @@ pub(super) fn query_providers(
     } else {
         ScanMode::Refresh
     };
-    let mut sink = |event| send_update(results, PollUpdate::Event(event)).map_err(|_| SinkClosed);
+    // Dispatch every scan before waiting. Events go directly to the tray,
+    // while summaries are collected in a deterministic order.
+    for worker in workers {
+        worker
+            .requests
+            .send(mode)
+            .map_err(|_| "provider worker stopped")?;
+    }
     let mut total = ProviderPoll::default();
-    for provider in providers {
-        let poll = provider
-            .poll(mode, &mut sink)
+    for worker in workers {
+        let poll = worker
+            .outcomes
+            .recv()
+            .map_err(|_| "provider worker stopped")?
             .map_err(|SinkClosed| RECEIVER_DISCONNECTED.to_owned())?;
         total.readings += poll.readings;
         total.recognised += poll.recognised;
@@ -163,11 +207,14 @@ pub(super) fn query_providers(
 
     if total.readings > 0 {
         if !total.errors.is_empty() {
-            sink(ProviderEvent::Warning(format!(
-                "Some battery readings failed: {}",
-                total.errors.join("; ")
-            )))
-            .map_err(|SinkClosed| RECEIVER_DISCONNECTED.to_owned())?;
+            send_update(
+                results,
+                PollUpdate::Event(ProviderEvent::Warning(format!(
+                    "Some battery readings failed: {}",
+                    total.errors.join("; ")
+                ))),
+            )
+            .map_err(|_| RECEIVER_DISCONNECTED.to_owned())?;
         }
         return Ok(());
     }
@@ -239,12 +286,68 @@ mod tests {
         })
     }
 
+    fn discover(
+        results: &mpsc::Sender<PollUpdate>,
+        providers: Vec<Box<dyn BatteryProvider>>,
+    ) -> PollResult {
+        thread::scope(|scope| {
+            let workers: Vec<_> = providers
+                .into_iter()
+                .map(|provider| ProviderWorker::start(scope, results, provider))
+                .collect();
+            query_providers(results, &workers, true)
+        })
+    }
+
+    #[test]
+    fn slow_first_provider_does_not_block_other_readings_or_finish_early() {
+        struct Blocked(Receiver<()>);
+        impl BatteryProvider for Blocked {
+            fn poll(
+                &mut self,
+                _: ScanMode,
+                _: &mut dyn FnMut(ProviderEvent) -> Result<(), SinkClosed>,
+            ) -> Result<ProviderPoll, SinkClosed> {
+                self.0.recv().map_err(|_| SinkClosed)?;
+                Ok(ProviderPoll::default())
+            }
+        }
+
+        let (release, blocked) = mpsc::channel();
+        let (commands, requests) = mpsc::channel();
+        let (results, updates) = mpsc::channel();
+        let interval = Duration::from_secs(60);
+        let worker = thread::spawn(move || {
+            poll_worker(
+                &requests,
+                &results,
+                interval,
+                interval,
+                vec![Box::new(Blocked(blocked)), fake(1, 1, &[]), fake(1, 1, &[])],
+            );
+        });
+        for _ in 0..2 {
+            assert!(matches!(
+                updates.recv_timeout(Duration::from_secs(3)).unwrap(),
+                PollUpdate::Event(ProviderEvent::Reading(_))
+            ));
+        }
+        assert!(matches!(updates.try_recv(), Err(mpsc::TryRecvError::Empty)));
+        release.send(()).unwrap();
+        assert!(matches!(
+            updates.recv_timeout(Duration::from_secs(3)).unwrap(),
+            PollUpdate::Finished(Ok(()))
+        ));
+        commands.send(PollCommand::Quit).unwrap();
+        worker.join().unwrap();
+    }
+
     #[test]
     fn provider_results_are_aggregated_across_sources() {
         let (results_tx, results_rx) = mpsc::channel();
-        let mut providers = vec![fake(0, 1, &["HID discovery: boom"]), fake(1, 1, &[])];
+        let providers = vec![fake(0, 1, &["HID discovery: boom"]), fake(1, 1, &[])];
 
-        assert_eq!(query_providers(&results_tx, &mut providers, true), Ok(()));
+        assert_eq!(discover(&results_tx, providers), Ok(()));
         let events: Vec<_> = results_rx.try_iter().collect();
         assert!(matches!(
             events.as_slice(),
@@ -260,15 +363,15 @@ mod tests {
         let (results_tx, _results_rx) = mpsc::channel();
 
         assert_eq!(
-            query_providers(&results_tx, &mut [fake(0, 0, &[])], true),
+            discover(&results_tx, vec![fake(0, 0, &[])]),
             Err("No readable battery found".to_owned())
         );
         assert_eq!(
-            query_providers(&results_tx, &mut [fake(0, 2, &[])], true),
+            discover(&results_tx, vec![fake(0, 2, &[])]),
             Err("No supported battery devices found".to_owned())
         );
         assert_eq!(
-            query_providers(&results_tx, &mut [fake(0, 0, &["a", "b"])], true),
+            discover(&results_tx, vec![fake(0, 0, &["a", "b"])]),
             Err("a; b".to_owned())
         );
     }
@@ -279,7 +382,7 @@ mod tests {
         drop(results_rx);
 
         assert_eq!(
-            query_providers(&results_tx, &mut [fake(1, 1, &[])], true),
+            discover(&results_tx, vec![fake(1, 1, &[])]),
             Err(RECEIVER_DISCONNECTED.to_owned())
         );
     }

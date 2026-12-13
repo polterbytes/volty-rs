@@ -191,19 +191,15 @@ impl DeviceState {
     }
 
     #[cfg(any(windows, test))]
-    pub fn ordered_device_indices(
-        &self,
-        interface_key: &str,
-        defaults: &[u8],
-    ) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
-        let mut indices = self.known_device_indices(interface_key, defaults)?;
+    pub fn ordered_device_indices(known: &[u8], defaults: &[u8]) -> Vec<u8> {
+        let mut indices = known.to_vec();
         let mut seen: HashSet<_> = indices.iter().copied().collect();
         for &index in defaults {
             if seen.insert(index) {
                 indices.push(index);
             }
         }
-        Ok(indices)
+        indices
     }
 
     #[cfg(any(windows, test))]
@@ -730,9 +726,10 @@ mod tests {
         {
             let mut state = DeviceState::open(&path).unwrap();
             assert_eq!(
-                state
-                    .ordered_device_indices("receiver-a", &defaults)
-                    .unwrap(),
+                DeviceState::ordered_device_indices(
+                    &state.known_device_indices("receiver-a", &defaults).unwrap(),
+                    &defaults
+                ),
                 defaults
             );
             assert!(state
@@ -755,9 +752,10 @@ mod tests {
                 [0xff, 3, 1]
             );
             assert_eq!(
-                state
-                    .ordered_device_indices("receiver-a", &defaults)
-                    .unwrap(),
+                DeviceState::ordered_device_indices(
+                    &state.known_device_indices("receiver-a", &defaults).unwrap(),
+                    &defaults
+                ),
                 [0xff, 3, 1, 2, 4, 5, 6]
             );
             state.record("receiver-a", 1).unwrap();
@@ -769,15 +767,17 @@ mod tests {
             [1, 0xff, 3]
         );
         assert_eq!(
-            state
-                .ordered_device_indices("receiver-a", &defaults)
-                .unwrap(),
+            DeviceState::ordered_device_indices(
+                &state.known_device_indices("receiver-a", &defaults).unwrap(),
+                &defaults
+            ),
             [1, 0xff, 3, 2, 4, 5, 6]
         );
         assert_eq!(
-            state
-                .ordered_device_indices("receiver-b", &defaults)
-                .unwrap(),
+            DeviceState::ordered_device_indices(
+                &state.known_device_indices("receiver-b", &defaults).unwrap(),
+                &defaults
+            ),
             [2, 0xff, 1, 3, 4, 5, 6]
         );
         drop(state);

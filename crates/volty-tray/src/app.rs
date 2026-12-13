@@ -111,6 +111,12 @@ pub fn run() -> Result<(), Box<dyn Error>> {
     wake::init()?;
     let _console_control_handler = wake::install_console_control_handler()?;
     let mut app = App::start()?;
+    if let Err(error) = wake::register_package_restart() {
+        app.record_event(
+            LogLevel::Warn,
+            &format!("Could not register restart after a Store update: {error}"),
+        )?;
+    }
     app.prompt_for_startup_command_change();
     #[cfg(feature = "self-update")]
     app.start_update_check(UpdateCheckOrigin::Automatic)?;

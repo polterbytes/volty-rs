@@ -36,6 +36,10 @@
     Creates a throwaway code-signing certificate, signs the packages, and writes
     a .cer next to them for sideload testing. Store uploads do not need signing.
 
+.PARAMETER TestIdentity
+    Uses a separate package name and alias for isolated sideload update tests.
+    Requires -SelfSign and does not replace the Microsoft Store package.
+
 .PARAMETER CertificatePath
     Existing .pfx used to sign packages for sideload testing.
 
@@ -72,6 +76,8 @@ param(
 
     [switch]$SelfSign,
 
+    [switch]$TestIdentity,
+
     [string]$CertificatePath,
 
     [string]$CertificatePassword,
@@ -81,6 +87,10 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+
+if ($TestIdentity -and -not $SelfSign) {
+    throw '-TestIdentity requires -SelfSign.'
+}
 
 $repoRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
 $manifestTemplate = Join-Path $repoRoot 'packaging\msix\AppxManifest.xml'
@@ -345,7 +355,7 @@ $msixVersion = Get-VoltyVersion -Override $Version
 Write-Host "    Package version: $msixVersion"
 
 if (-not $OutputDirectory) {
-    $OutputDirectory = 'dist\msix'
+    $OutputDirectory = if ($TestIdentity) { 'dist\msix-test' } else { 'dist\msix' }
 }
 $outputRoot = Resolve-FullPath -Path $OutputDirectory -Base $repoRoot
 $packagesDir = Join-Path $outputRoot 'packages'
@@ -399,6 +409,16 @@ foreach ($arch in $architectures) {
 
     $manifest = (Get-Content -LiteralPath $manifestTemplate -Raw)
     $manifest = $manifest.Replace('__MSIX_VERSION__', $msixVersion).Replace('__MSIX_ARCHITECTURE__', $arch)
+    if ($TestIdentity) {
+        [xml]$manifestDocument = $manifest
+        $identityNode = $manifestDocument.SelectSingleNode("/*[local-name()='Package']/*[local-name()='Identity']")
+        $aliasNode = $manifestDocument.SelectSingleNode("//*[local-name()='ExecutionAlias']")
+        $identityNode.SetAttribute('Name', 'philipp.polterauer.volty-rs.test')
+        $manifestDocument.Package.Properties.DisplayName = 'Volty Update Test'
+        $manifestDocument.SelectSingleNode("//*[local-name()='VisualElements']").SetAttribute('DisplayName', 'Volty Update Test')
+        $aliasNode.SetAttribute('Alias', 'volty-msix-test.exe')
+        $manifest = $manifestDocument.OuterXml
+    }
     [System.IO.File]::WriteAllText(
         (Join-Path $stage 'AppxManifest.xml'),
         $manifest,
@@ -543,6 +563,10 @@ foreach ($artifact in $artifacts) {
 }
 
 Write-Host ''
+if ($TestIdentity) {
+    Write-Host "Local update test only. Install $bundle with Add-AppxPackage."
+    return
+}
 Write-Host 'Upload the .msixupload file on Partner Center > volty-rs > New submission > Packages.' -ForegroundColor Green
 Write-Host 'If the upload stalls at "null Bytes"/"Paused", delete it and upload the .msixbundle directly.' -ForegroundColor DarkGray
 Write-Host 'The Store re-signs MSIX/AppX packages; signing is only needed for local sideloading.' -ForegroundColor DarkGray
