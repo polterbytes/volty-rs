@@ -11,9 +11,8 @@ mod typography;
 use std::{borrow::Cow, cell::RefCell, error::Error, rc::Rc, sync::Arc};
 
 use gpui::{
-    div, img, prelude::*, px, rgb, size, App, Application, Bounds, Context, Div, FontWeight, Hsla,
-    RenderImage, TitlebarOptions, Window, WindowAppearance, WindowBounds, WindowControlArea,
-    WindowOptions,
+    div, img, prelude::*, px, rgb, size, App, Bounds, Context, Div, FontWeight, Hsla, RenderImage,
+    TitlebarOptions, Window, WindowAppearance, WindowBounds, WindowControlArea, WindowOptions,
 };
 use gpui_component::{
     button::{Button, ButtonVariants},
@@ -127,7 +126,7 @@ pub(super) fn open(
 
     let open_result = Rc::new(RefCell::new(None));
     let result = Rc::clone(&open_result);
-    let app = Application::new().with_assets(controls::ControlIcons);
+    let app = gpui_platform::application().with_assets(controls::ControlIcons);
     app.run(move |cx| {
         gpui_component::init(cx);
         let fonts: [&[u8]; 3] = [
@@ -149,129 +148,139 @@ pub(super) fn open(
             [1240, default_height(height)]
         });
         let bounds = Bounds::centered(None, size(px(width as f32), px(height as f32)), cx);
-        let opened = cx.open_window(
-            WindowOptions {
-                #[cfg(target_os = "linux")]
-                app_id: Some("volty".into()),
-                titlebar: Some(TitlebarOptions {
-                    appears_transparent: true,
-                    title: Some(title.into()),
-                    ..Default::default()
-                }),
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                window_min_size: Some(size(px(660.), px(460.))),
-                ..Default::default()
-            },
-            move |window, cx| {
-                #[cfg(target_os = "linux")]
-                window.set_window_title(title);
-                let view = cx.new(|cx: &mut Context<Dashboard>| {
-                    // Start Tab navigation inside the GPUI component root.
-                    let focus = cx.focus_handle();
-                    window.focus(&focus);
-                    let mut dashboard = Dashboard {
-                        focus,
-                        worker,
-                        settings,
-                        signals,
-                        live: None,
-                        live_at: None,
-                        theme,
-                        days,
-                        page,
-                        #[cfg(feature = "ui-preview")]
-                        fixture: None,
-                        #[cfg(feature = "ui-preview")]
-                        controls: None,
-                        brand,
-                        show_font_license: false,
-                        snapshot: None,
-                        loading: false,
-                        refresh_pending: false,
-                        busy: false,
-                        close_after_export: false,
-                        status: None,
-                        confirmation: None,
-                        history: history::State::new(),
-                        manage: Default::default(),
-                    };
-                    #[cfg(feature = "ui-preview")]
-                    if let Some(preview) = preview {
-                        dashboard.live = Some(preview.live);
-                        dashboard.controls = preview.controls.then(control_preview::State::default);
-                        dashboard.fixture = Some(Fixture {
-                            typography: preview.typography,
-                            cleanup: preview.cleanup,
-                            title_ready: false,
-                        });
-                        dashboard
-                            .settings
-                            .configure_preview(preview.invalid_settings, preview.settings_section);
-                        dashboard.history.configure_preview(preview.history_state);
-                    }
-                    dashboard.refresh();
-                    if matches!(page, Page::Settings | Page::About)
-                        && !dashboard.standalone_preview()
-                    {
-                        dashboard.set_page(page);
-                    }
-                    dashboard.sync_theme(window, cx);
-                    cx.observe_window_appearance(window, |this, window, cx| {
-                        this.sync_theme(window, cx);
-                        cx.notify();
-                    })
-                    .detach();
-                    let weak = cx.weak_entity();
-                    window.on_window_should_close(cx, move |window, cx| {
-                        weak.update(cx, |this, cx| this.can_close(window, cx))
-                            .unwrap_or(true)
-                    });
-                    cx.spawn_in(window, async move |weak, cx| {
-                        while events.recv().await.is_ok() {
-                            if cx
-                                .update(|window, cx| {
-                                    weak.update(cx, |this, cx| this.update(window, cx))
-                                })
-                                .is_err()
-                            {
-                                break;
-                            }
-                        }
-                    })
-                    .detach();
-                    cx.spawn_in(window, async move |weak, cx| loop {
-                        gpui::Timer::after(std::time::Duration::from_secs(60)).await;
-                        if cx
-                            .update(|_, cx| {
-                                weak.update(cx, |this, cx| {
-                                    if this.page == Page::History {
-                                        cx.notify();
-                                    }
-                                })
-                            })
-                            .is_err()
-                        {
-                            break;
-                        }
-                    })
-                    .detach();
-                    dashboard
-                });
-                cx.new(|cx| Root::new(view, window, cx))
-            },
-        );
-        if let Err(error) = opened {
-            *result.borrow_mut() = Some(error);
-            cx.quit();
-            return;
-        }
-        cx.on_window_closed(|cx| {
+        cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
                 cx.quit();
             }
         })
         .detach();
-        cx.activate(true);
+        let open_result = Rc::clone(&result);
+        cx.spawn(async move |cx| {
+            let opened = cx
+                .open_window(
+                    WindowOptions {
+                        #[cfg(target_os = "linux")]
+                        app_id: Some("volty".into()),
+                        titlebar: Some(TitlebarOptions {
+                            appears_transparent: true,
+                            title: Some(title.into()),
+                            ..Default::default()
+                        }),
+                        window_bounds: Some(WindowBounds::Windowed(bounds)),
+                        window_min_size: Some(size(px(660.), px(460.))),
+                        ..Default::default()
+                    },
+                    move |window, cx| {
+                        #[cfg(target_os = "linux")]
+                        window.set_window_title(title);
+                        let view = cx.new(|cx: &mut Context<Dashboard>| {
+                            // Start Tab navigation inside the GPUI component root.
+                            let focus = cx.focus_handle();
+                            window.focus(&focus, cx);
+                            let mut dashboard = Dashboard {
+                                focus,
+                                worker,
+                                settings,
+                                signals,
+                                live: None,
+                                live_at: None,
+                                theme,
+                                days,
+                                page,
+                                #[cfg(feature = "ui-preview")]
+                                fixture: None,
+                                #[cfg(feature = "ui-preview")]
+                                controls: None,
+                                brand,
+                                show_font_license: false,
+                                snapshot: None,
+                                loading: false,
+                                refresh_pending: false,
+                                busy: false,
+                                close_after_export: false,
+                                status: None,
+                                confirmation: None,
+                                history: history::State::new(),
+                                manage: Default::default(),
+                            };
+                            #[cfg(feature = "ui-preview")]
+                            if let Some(preview) = preview {
+                                dashboard.live = Some(preview.live);
+                                dashboard.controls =
+                                    preview.controls.then(control_preview::State::default);
+                                dashboard.fixture = Some(Fixture {
+                                    typography: preview.typography,
+                                    cleanup: preview.cleanup,
+                                    title_ready: false,
+                                });
+                                dashboard.settings.configure_preview(
+                                    preview.invalid_settings,
+                                    preview.settings_section,
+                                );
+                                dashboard.history.configure_preview(preview.history_state);
+                            }
+                            dashboard.refresh();
+                            if matches!(page, Page::Settings | Page::About)
+                                && !dashboard.standalone_preview()
+                            {
+                                dashboard.set_page(page);
+                            }
+                            dashboard.sync_theme(window, cx);
+                            cx.observe_window_appearance(window, |this, window, cx| {
+                                this.sync_theme(window, cx);
+                                cx.notify();
+                            })
+                            .detach();
+                            let weak = cx.weak_entity();
+                            window.on_window_should_close(cx, move |window, cx| {
+                                weak.update(cx, |this, cx| this.can_close(window, cx))
+                                    .unwrap_or(true)
+                            });
+                            cx.spawn_in(window, async move |weak, cx| {
+                                while events.recv().await.is_ok() {
+                                    if cx
+                                        .update(|window, cx| {
+                                            weak.update(cx, |this, cx| this.update(window, cx))
+                                        })
+                                        .is_err()
+                                    {
+                                        break;
+                                    }
+                                }
+                            })
+                            .detach();
+                            cx.spawn_in(window, async move |weak, cx| loop {
+                                cx.background_executor()
+                                    .timer(std::time::Duration::from_secs(60))
+                                    .await;
+                                if cx
+                                    .update(|_, cx| {
+                                        weak.update(cx, |this, cx| {
+                                            if this.page == Page::History {
+                                                cx.notify();
+                                            }
+                                        })
+                                    })
+                                    .is_err()
+                                {
+                                    break;
+                                }
+                            })
+                            .detach();
+                            dashboard
+                        });
+                        cx.new(|cx| Root::new(view, window, cx))
+                    },
+                )
+                .await;
+            if let Err(error) = opened {
+                *open_result.borrow_mut() = Some(error);
+                cx.update(|cx| cx.quit());
+                return;
+            }
+            cx.update(|cx| cx.activate(true));
+        })
+        .detach();
     });
     if let Some(error) = open_result.take() {
         return Err(error.into());
@@ -627,10 +636,10 @@ impl Render for Dashboard {
                                 } else {
                                     palette.surface
                                 },
-                                palette.surface.opacity(0.),
                                 ink,
                             ))
                             .border(BORDER_WIDTH)
+                            .border_color(palette.surface.opacity(0.))
                             .focus(move |style| style.border_color(palette.accent))
                             .rounded(tokens::CONTROL_RADIUS)
                             .h(px(32.))

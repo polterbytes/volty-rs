@@ -85,7 +85,7 @@ tray icon and select **Show Advanced Options → Discover Devices Now**. See the
 
 ## Build from source
 
-On Windows with Rust 1.99 or newer and the x64 MSVC toolchain, run:
+On Windows with Rust 1.100.0 or newer and the x64 MSVC toolchain, run:
 
 ```powershell
 cargo build --release --package volty-tray --locked

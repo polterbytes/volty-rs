@@ -15,16 +15,9 @@ use super::{
     typography, Colors,
 };
 
-pub(super) fn button_style(
-    p: Colors,
-    cx: &App,
-    fill: Hsla,
-    border: Hsla,
-    text: Hsla,
-) -> ButtonCustomVariant {
+pub(super) fn button_style(p: Colors, cx: &App, fill: Hsla, text: Hsla) -> ButtonCustomVariant {
     ButtonCustomVariant::new(cx)
         .color(fill)
-        .border(border)
         .foreground(text)
         .hover(fill.blend(p.text.opacity(0.08)))
         .active(fill.blend(p.text.opacity(0.15)))
@@ -40,7 +33,8 @@ fn control(
     enabled: bool,
 ) -> Button {
     Button::new(id)
-        .custom(button_style(p, cx, fill, border, text))
+        .custom(button_style(p, cx, fill, text))
+        .border_color(border)
         .disabled(!enabled)
         .rounded(CONTROL_RADIUS)
         .border(BORDER_WIDTH)
@@ -212,8 +206,14 @@ impl AssetSource for ControlIcons {
 
 const ICONS: &[(&str, &str)] = &[
     ("icons/history.svg", "M3 4v16h18M6 15l5-6 4 3 6-8"),
-    ("icons/data.svg", "M4 6a8 3 0 1 0 16 0 8 3 0 1 0-16 0v12a8 3 0 0 0 16 0V6M4 12a8 3 0 0 0 16 0"),
-    ("icons/settings.svg", "M3 7h3m6 0h9M3 17h9m6 0h3M6 7a3 3 0 1 0 6 0 3 3 0 1 0-6 0m6 10a3 3 0 1 0 6 0 3 3 0 1 0-6 0"),
+    (
+        "icons/data.svg",
+        "M4 6a8 3 0 1 0 16 0 8 3 0 1 0-16 0v12a8 3 0 0 0 16 0V6M4 12a8 3 0 0 0 16 0",
+    ),
+    (
+        "icons/settings.svg",
+        "M3 7h3m6 0h9M3 17h9m6 0h3M6 7a3 3 0 1 0 6 0 3 3 0 1 0-6 0m6 10a3 3 0 1 0 6 0 3 3 0 1 0-6 0",
+    ),
     ("icons/arrow-down.svg", "M12 5v14m-5-5 5 5 5-5"),
     ("icons/arrow-up.svg", "M12 19V5m-5 5 5-5 5 5"),
     ("icons/check.svg", "m5 12 4 4L19 6"),
@@ -221,6 +221,9 @@ const ICONS: &[(&str, &str)] = &[
     ("icons/chevron-up.svg", "m6 15 6-6 6 6"),
     ("icons/chevron-left.svg", "m15 6-6 6 6 6"),
     ("icons/chevron-right.svg", "m9 6 6 6-6 6"),
-    ("icons/copy.svg", "M8 16H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v3M10 8h9a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-9a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2Z"),
+    (
+        "icons/copy.svg",
+        "M8 16H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v3M10 8h9a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-9a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2Z",
+    ),
     ("icons/close.svg", "m6 6 12 12M18 6 6 18"),
 ];

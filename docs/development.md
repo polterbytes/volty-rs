@@ -3,7 +3,7 @@
 ## Requirements
 
 Build the tray application on Windows 10/11 with the `x86_64-pc-windows-msvc`
-Rust toolchain. The minimum supported Rust version is 1.99; stable Rust is
+Rust toolchain. The minimum supported Rust version is 1.100.0; stable Rust is
 recommended. The release executable is written to `target\release\volty.exe`.
 
 ## Build and validate
@@ -18,7 +18,7 @@ cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 ```
 
 CI also builds the tray with its default Bluetooth feature, checks the
-workspace on Rust 1.99.0, and audits dependencies:
+workspace on Rust 1.100.0, and audits dependencies:
 
 ```powershell
 cargo build -p volty-tray --locked

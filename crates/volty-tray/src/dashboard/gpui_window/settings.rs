@@ -7,7 +7,7 @@ use gpui::{
 use gpui_component::{
     button::{Button, ButtonVariants},
     input::{Input, InputEvent, InputState},
-    scroll::{Scrollbar, ScrollbarShow},
+    scroll::{Scrollbar, ScrollbarMode},
 };
 
 use crate::{
@@ -804,7 +804,8 @@ impl Dashboard {
                         };
                         let text = if active { p.accent } else { p.muted };
                         Button::new(("settings-category", index))
-                            .custom(button_style(p, cx, fill, border, text))
+                            .custom(button_style(p, cx, fill, text))
+                            .border_color(border)
                             .h(px(34.))
                             .w_full()
                             .justify_start()
@@ -841,8 +842,7 @@ impl Dashboard {
                 )
                 .child(
                     div().absolute().inset_0().child(
-                        Scrollbar::vertical(&self.settings.scroll)
-                            .scrollbar_show(ScrollbarShow::Always),
+                        Scrollbar::vertical(&self.settings.scroll).mode(ScrollbarMode::Always),
                     ),
                 ),
         )

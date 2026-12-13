@@ -33,12 +33,11 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 toml.workspace = true
 swash = "0.2.10"
 sha2 = "0.11"
-gpui = { version = "0.2.2", default-features = false }
-gpui-component = { version = "0.5.1" }
+gpui.workspace = true
+gpui-component.workspace = true
 async-channel = { version = "2" }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 tempfile = "3"
-base64 = "0.22"
 serde.workspace = true
 serde_json.workspace = true
 volty-battery.workspace = true
@@ -48,11 +47,13 @@ volty-hid = { path = "../volty-hid" }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 volty-hid = { path = "../volty-hid", features = ["hidapi"] }
-gpui = { version = "0.2.2", default-features = false, features = ["wayland", "x11"] }
+gpui = { workspace = true, features = ["wayland", "x11"] }
+gpui_platform = { workspace = true, features = ["wayland", "x11"] }
 dbus = "0.9"
 dbus-crossroads = "0.5"
 
 [target.'cfg(windows)'.dependencies]
+gpui_platform.workspace = true
 volty-hid = { path = "../volty-hid", features = ["hidapi", "profile"] }
 notify = "9.0.0-rc.7"
 tray-icon = { version = "0.27", default-features = false }
