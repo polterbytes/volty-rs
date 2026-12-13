@@ -148,7 +148,7 @@ dashboard_open() {
   else xdotool search --onlyvisible --name '[Vv]olty' >/dev/null 2>&1; fi
 }
 dashboard_rendered() {
-  local window geometry x y width height colors
+  local window geometry x y width height sample_width sample_height sample_x sample_y colors
   if [[ $desktop == sway ]]; then
     window=$(swaymsg -t get_tree -r | jq -r '.. | objects | select(.name? | strings | test("Volty"; "i")) | .id' | head -n1)
     geometry=$(swaymsg -t get_tree -r | jq -r --argjson id "$window" '.. | objects | select(.id? == $id) | .rect | [.x,.y,.width,.height] | @tsv' | head -n1)
@@ -159,18 +159,23 @@ dashboard_rendered() {
     x=$X; y=$Y; width=$WIDTH; height=$HEIGHT
   fi
   [[ $x =~ ^[0-9]+$ && $y =~ ^[0-9]+$ && $width =~ ^[0-9]+$ && $height =~ ^[0-9]+$ ]] || return 1
-  # Sample the dashboard surface, including its rendered navigation and page
-  # content, while excluding the Xfce frame and any surrounding desktop.
-  local sample_width=$((width-8)) sample_height=$((height-58))
-  local sample_x=$((x+4)) sample_y=$((y+54))
+  # Sample the central page area, away from the title bar, navigation icons,
+  # desktop icons, and the window edges. A blank/transparent surface must not
+  # pass merely because incidental desktop pixels vary elsewhere in the window.
+  sample_width=$((width*2/3)); sample_height=$((height*2/3))
+  sample_x=$((x+(width-sample_width)/2)); sample_y=$((y+54+(height-58-sample_height)/2))
   (( sample_width > 0 && sample_height > 0 )) || return 1
   screenshot "$artifacts/dashboard-render-check.png" || return 1
-  colors=$(convert "$artifacts/dashboard-render-check.png" -crop "${sample_width}x${sample_height}+${sample_x}+${sample_y}" +repage -colors 16 -format '%k' info: 2>/dev/null) || return 1
-  [[ $colors =~ ^[0-9]+$ ]] && (( colors >= 8 ))
+  colors=$(convert "$artifacts/dashboard-render-check.png" -crop "${sample_width}x${sample_height}+${sample_x}+${sample_y}" +repage -format '%k' info: 2>/dev/null) || return 1
+  [[ $colors =~ ^[0-9]+$ ]] && (( colors >= 24 ))
 }
 pointer_click 1
 wait_until 'dashboard opening' dashboard_open
 wait_until 'meaningful dashboard content rendering' dashboard_rendered
+# Require the content gate to pass on consecutive captures, so a transient
+# expose/desktop frame cannot satisfy the wait before GPUI draws the page.
+sleep 1
+dashboard_rendered || wait_until 'stable dashboard content rendering' dashboard_rendered
 capture dashboard
 click_dashboard_close() {
   local x y width height close_x close_y
