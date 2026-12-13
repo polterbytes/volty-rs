@@ -20,7 +20,7 @@ use gpui_component::{
     button::{Button, ButtonVariants},
     input::{Input, InputEvent, InputState},
     menu::{DropdownMenu, PopupMenuItem},
-    scroll::{Scrollbar, ScrollbarShow},
+    scroll::{Scrollbar, ScrollbarMode},
     tooltip::Tooltip,
     IconName,
 };
@@ -33,7 +33,7 @@ use super::{
     tokens::{BORDER_WIDTH, PAGE_PADDING, SECTION_GAP},
     typography, Colors, Dashboard, Heading, Snapshot,
 };
-use crate::app::format_battery_eta;
+use crate::battery_duration::format_battery_eta;
 use crate::dashboard::{
     live::{LiveDevice, LiveLevel, LiveReading},
     model::{DashboardData, DashboardDevice, DashboardPoint, SECONDS_PER_DAY},
@@ -550,12 +550,9 @@ impl Dashboard {
                         .children(sidebar)
                         .child(content),
                 )
-                .child(
-                    div().absolute().inset_0().child(
-                        Scrollbar::vertical(&self.history.scroll_area)
-                            .scrollbar_show(ScrollbarShow::Always),
-                    ),
-                )
+                .child(div().absolute().inset_0().child(
+                    Scrollbar::vertical(&self.history.scroll_area).mode(ScrollbarMode::Always),
+                ))
         } else {
             div()
                 .size_full()
@@ -694,9 +691,10 @@ impl Dashboard {
                                             } else {
                                                 p.canvas
                                             },
-                                            p.border.opacity(0.),
                                             if active { p.text } else { p.muted },
                                         ))
+                                        .border(BORDER_WIDTH)
+                                        .border_color(p.border.opacity(0.))
                                         .focus(move |style| style.border_color(p.accent))
                                         .h(px(32.))
                                         .max_w(px(176.))
@@ -938,13 +936,10 @@ impl Dashboard {
                                                         p,
                                                         fill,
                                                     )
-                                                    .tooltip(move |window, cx| {
-                                                        Tooltip::new(if checked {
-                                                            "Remove from comparison"
-                                                        } else {
-                                                            "Compare on chart"
-                                                        })
-                                                        .build(window, cx)
+                                                    .tooltip(if checked {
+                                                        "Remove from comparison"
+                                                    } else {
+                                                        "Compare on chart"
                                                     })
                                                     .on_click(cx.listener(move |this, _, _, cx| {
                                                         cx.stop_propagation();
@@ -1109,12 +1104,12 @@ impl Dashboard {
                                     .flex()
                                     .items_center()
                                     .gap_2()
-                                    .children(device_icon(identity, name, p.dark).map(|icon| {
-                                        img(icon).size(px(16.)).flex_none()
-                                    }))
+                                    .children(
+                                        device_icon(identity, name, p.dark)
+                                            .map(|icon| img(icon).size(px(16.)).flex_none()),
+                                    )
                                     .child(
-                                        heading(name.to_owned(), Heading::CompactPage)
-                                            .truncate(),
+                                        heading(name.to_owned(), Heading::CompactPage).truncate(),
                                     ),
                             )
                             .child(
@@ -1132,9 +1127,9 @@ impl Dashboard {
                                             .id("last-reading")
                                             .truncate()
                                             .when_some(at, |label, at| {
+                                                let date = platform::exact_date(at);
                                                 label.tooltip(move |window, cx| {
-                                                    Tooltip::new(platform::exact_date(at))
-                                                        .build(window, cx)
+                                                    Tooltip::new(date.clone()).build(window, cx)
                                                 })
                                             }),
                                     ),
@@ -1146,7 +1141,11 @@ impl Dashboard {
                                 .flex_none()
                                 .text_right()
                                 .child(caption(
-                                    if charging { "Time to full" } else { "Time remaining" },
+                                    if charging {
+                                        "Time to full"
+                                    } else {
+                                        "Time remaining"
+                                    },
                                     p,
                                 ))
                                 .child(
@@ -1163,46 +1162,113 @@ impl Dashboard {
                     .flex()
                     .pt_2()
                     .when(compact, |metrics| metrics.pt_1())
-                    .children([
-                        ("Time online", recorded.map(|i| human_duration(snapshot.charts[i].online_seconds)),
-                            device.map(|d| {
-                                let period = if snapshot.data.window_days == u32::MAX { "of recorded history".to_owned() } else { format!("of {}d", snapshot.data.window_days) };
-                                format!("{period} · {} readings", d.points.len())
-                            }), None),
-                        (current.map_or(if charging { "Current charge" } else { "Live discharge" }, |p| p.kind.label()),
-                            current.map(|p| p.rate_label()), current.map(|p| p.eta_label(now)), current.map(|p| p.kind)),
-                        cycle_stat,
-                    ].into_iter().enumerate().map(|(i, (label, value, detail, kind))| {
-                        let fit = kind.and_then(|kind| recorded.and_then(|i| kind.fit(snapshot, i)));
-                        let compact_detail = if compact { detail.clone() } else { None };
-                        div()
-                            .id(("history-stat", i))
-                            .when(fit.is_some(), |card| card.on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
-                                this.history.rate_hovered = if *hovered { kind } else { None };
-                                cx.notify();
-                            })))
-                            .flex_1()
-                            .min_w_0()
-                            .pr_2()
-                            .when(i != 0, |metric| metric.pl_3().border_l(BORDER_WIDTH).border_color(p.panel_border()))
-                            .child(caption(label, p).text_color(if kind == Some(ForecastKind::Charging) { charging_color(p) } else { p.muted }))
-                            .child(metric(value.unwrap_or_else(|| "—".into()), true)
-                                .id(("history-metric", i))
-                                .line_height(px(25.))
-                                .when(kind.is_some() || compact_detail.is_some(), |value| value.tooltip(move |window, cx| {
-                                    let explanation = fit.map_or_else(|| "Battery percentage-point change per unit of time.".to_owned(),
-                                        |fit| format!("{} · Rate measured from {} to {}.", fit.rate_label(), platform::summary_date(fit.start_at), platform::summary_date(fit.latest.t)));
-                                    let tooltip = match (i, compact_detail.as_deref()) {
-                                        (_, Some(detail)) if kind.is_none() => detail.to_owned(),
-                                        (_, Some(detail)) => format!("{detail}\n{explanation}"),
-                                        _ => explanation,
+                    .children(
+                        [
+                            (
+                                "Time online",
+                                recorded.map(|i| human_duration(snapshot.charts[i].online_seconds)),
+                                device.map(|d| {
+                                    let period = if snapshot.data.window_days == u32::MAX {
+                                        "of recorded history".to_owned()
+                                    } else {
+                                        format!("of {}d", snapshot.data.window_days)
                                     };
-                                    Tooltip::new(tooltip).build(window, cx)
-                                })))
-                            .when(!compact, |stat| {
-                                stat.child(numeric_caption(detail.unwrap_or_else(|| " ".into()), p))
-                            })
-                    })),
+                                    format!("{period} · {} readings", d.points.len())
+                                }),
+                                None,
+                            ),
+                            (
+                                current.map_or(
+                                    if charging {
+                                        "Current charge"
+                                    } else {
+                                        "Live discharge"
+                                    },
+                                    |p| p.kind.label(),
+                                ),
+                                current.map(|p| p.rate_label()),
+                                current.map(|p| p.eta_label(now)),
+                                current.map(|p| p.kind),
+                            ),
+                            cycle_stat,
+                        ]
+                        .into_iter()
+                        .enumerate()
+                        .map(|(i, (label, value, detail, kind))| {
+                            let fit =
+                                kind.and_then(|kind| recorded.and_then(|i| kind.fit(snapshot, i)));
+                            let compact_detail = if compact { detail.clone() } else { None };
+                            div()
+                                .id(("history-stat", i))
+                                .when(fit.is_some(), |card| {
+                                    card.on_hover(cx.listener(
+                                        move |this, hovered: &bool, _, cx| {
+                                            this.history.rate_hovered =
+                                                if *hovered { kind } else { None };
+                                            cx.notify();
+                                        },
+                                    ))
+                                })
+                                .flex_1()
+                                .min_w_0()
+                                .pr_2()
+                                .when(i != 0, |metric| {
+                                    metric
+                                        .pl_3()
+                                        .border_l(BORDER_WIDTH)
+                                        .border_color(p.panel_border())
+                                })
+                                .child(caption(label, p).text_color(
+                                    if kind == Some(ForecastKind::Charging) {
+                                        charging_color(p)
+                                    } else {
+                                        p.muted
+                                    },
+                                ))
+                                .child(
+                                    metric(value.unwrap_or_else(|| "—".into()), true)
+                                        .id(("history-metric", i))
+                                        .line_height(px(25.))
+                                        .when(
+                                            kind.is_some() || compact_detail.is_some(),
+                                            |value| {
+                                                let explanation = fit.map_or_else(
+                                            || {
+                                                "Battery percentage-point change per unit of time."
+                                                    .to_owned()
+                                            },
+                                            |fit| {
+                                                format!(
+                                                    "{} · Rate measured from {} to {}.",
+                                                    fit.rate_label(),
+                                                    platform::summary_date(fit.start_at),
+                                                    platform::summary_date(fit.latest.t)
+                                                )
+                                            },
+                                        );
+                                                let tooltip = match (i, compact_detail.as_deref()) {
+                                                    (_, Some(detail)) if kind.is_none() => {
+                                                        detail.to_owned()
+                                                    }
+                                                    (_, Some(detail)) => {
+                                                        format!("{detail}\n{explanation}")
+                                                    }
+                                                    _ => explanation,
+                                                };
+                                                value.tooltip(move |window, cx| {
+                                                    Tooltip::new(tooltip.clone()).build(window, cx)
+                                                })
+                                            },
+                                        ),
+                                )
+                                .when(!compact, |stat| {
+                                    stat.child(numeric_caption(
+                                        detail.unwrap_or_else(|| " ".into()),
+                                        p,
+                                    ))
+                                })
+                        }),
+                    ),
             )
     }
     fn trend(
@@ -1270,7 +1336,7 @@ impl Dashboard {
             cx,
         )
         .child(icon(IconName::ChevronDown, p.text))
-        .dropdown_menu_with_anchor(gpui::Corner::TopRight, move |mut menu, _, _| {
+        .dropdown_menu_with_anchor(gpui::Anchor::TopRight, move |mut menu, _, _| {
             let item = |label, checked, change: fn(&mut State)| {
                 let chart = chart.clone();
                 PopupMenuItem::new(label)
@@ -1481,7 +1547,7 @@ impl Dashboard {
                 })
                 .collect()
         })
-        .track_scroll(self.history.scroll.clone())
+        .track_scroll(&self.history.scroll)
         .h(READING_ROW_HEIGHT * count.min(visible_rows) as f32)
         .w_full();
         let export = Export {
@@ -1680,7 +1746,9 @@ impl Dashboard {
                                 return heading(label, Heading::Label).into_any_element();
                             }
                             Button::new(("sort", index))
-                                .custom(button_style(p, cx, p.raised, p.border.opacity(0.), p.text))
+                                .custom(button_style(p, cx, p.raised, p.text))
+                                .border(BORDER_WIDTH)
+                                .border_color(p.border.opacity(0.))
                                 .focus(move |style| style.border_color(p.accent))
                                 .h(px(28.))
                                 .px_0()
@@ -1794,7 +1862,8 @@ fn charging_filter(p: Colors, active: bool, cx: &gpui::App) -> Button {
         p.border
     };
     Button::new("readings-charging")
-        .custom(button_style(p, cx, fill, border, text))
+        .custom(button_style(p, cx, fill, text))
+        .border_color(border)
         .h(px(28.))
         .px(px(10.))
         .rounded(px(6.))

@@ -72,14 +72,12 @@ impl HistoryRecorder {
                 ));
             }
         };
-        self.enqueue_sample(HistorySample {
-            identity: reading.id.as_str().to_owned(),
-            name: reading.label.display(),
+        self.enqueue_sample(HistorySample::from_reading(
+            &reading.id,
+            &reading.label,
+            &reading.battery,
             recorded_at,
-            percent: reading.battery.percentage.exact(),
-            charging: super::is_charging(reading.battery.state),
-            voltage_mv: reading.battery.voltage_mv,
-        })
+        ))
     }
 
     fn enqueue_sample(&mut self, sample: HistorySample) -> Option<String> {

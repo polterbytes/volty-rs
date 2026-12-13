@@ -13,6 +13,7 @@ use rusqlite::{
 };
 
 use crate::capture::unix_to_rfc3339;
+use volty_battery::{BatteryStatus, DeviceId, DeviceLabel};
 
 const DEFAULT_DAYS: u32 = 7;
 const RETENTION_SECONDS: i64 = 30 * 86_400;
@@ -40,6 +41,49 @@ pub struct HistorySample {
     pub percent: Option<u8>,
     pub charging: bool,
     pub voltage_mv: Option<u16>,
+}
+
+impl HistorySample {
+    pub(crate) fn from_reading(
+        id: &DeviceId,
+        label: &DeviceLabel,
+        battery: &BatteryStatus,
+        recorded_at: i64,
+    ) -> Self {
+        Self {
+            identity: id.as_str().to_owned(),
+            name: label.display(),
+            recorded_at,
+            percent: battery.percentage.exact(),
+            charging: crate::notify::charging(battery.state),
+            voltage_mv: battery.voltage_mv,
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn record_readings(
+    readings: &[volty_battery::SourceReading],
+    state: &crate::state::DeviceState,
+) -> Result<(), Box<dyn Error>> {
+    if readings.is_empty() {
+        return Ok(());
+    }
+    let preferences = state.history_recording_preferences()?;
+    let mut store = HistoryStore::open_local()?;
+    let recorded_at = unix_now()?;
+    for reading in readings {
+        if preferences.get(reading.id.as_str()) == Some(&false) {
+            continue;
+        }
+        store.record(&HistorySample::from_reading(
+            &reading.id,
+            &reading.label,
+            &reading.battery,
+            recorded_at,
+        ))?;
+    }
+    Ok(())
 }
 
 /// Per-device aggregates over a history window.
@@ -132,7 +176,10 @@ impl HistoryStore {
             .parent()
             .filter(|parent| !parent.as_os_str().is_empty())
         {
-            fs::create_dir_all(parent)?;
+            let mut dirs = fs::DirBuilder::new();
+            #[cfg(target_os = "linux")]
+            std::os::unix::fs::DirBuilderExt::mode(&mut dirs, 0o700);
+            dirs.recursive(true).create(parent)?;
         }
         let connection = Connection::open(path)?;
         connection.busy_timeout(Duration::from_secs(2))?;
@@ -158,6 +205,11 @@ impl HistoryStore {
     }
 
     pub(crate) fn local_path() -> Result<PathBuf, io::Error> {
+        #[cfg(target_os = "linux")]
+        {
+            Ok(crate::linux::state_dir()?.join("battery-history.sqlite3"))
+        }
+        #[cfg(windows)]
         Ok(crate::state::local_state_path()?.with_file_name("battery-history.sqlite3"))
     }
 
@@ -264,7 +316,9 @@ impl HistoryStore {
         })?;
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
+}
 
+impl HistoryStore {
     /// Lists exact identities represented in history, including each device's
     /// latest recorded name and last sample time.
     pub(crate) fn inventory(&self) -> Result<Vec<HistoryInventoryEntry>, Box<dyn Error>> {
@@ -425,7 +479,9 @@ impl HistoryStore {
             rusqlite::Error::FromSqlConversionFailure(column, Type::Integer, Box::new(error))
         })
     }
+}
 
+impl HistoryStore {
     /// Per-device aggregates for the requested window.
     pub fn summary(&self, days: u32) -> Result<Vec<HistorySummary>, Box<dyn Error>> {
         let samples = self.samples(days)?;

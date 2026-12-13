@@ -5,6 +5,8 @@
 //! loop. Tray events are received through tray-icon's process-global receivers,
 //! so an application should own one controller.
 
+mod error;
+pub use error::TrayError;
 mod icon;
 mod startup;
 
@@ -16,8 +18,6 @@ pub use startup::{confirm_reset, set_start_on_boot_enabled, start_on_boot_enable
 #[cfg(windows)]
 pub use startup::{confirm_startup_command_change, reset_startup_preferences};
 use std::{
-    error::Error,
-    fmt,
     path::PathBuf,
     sync::mpsc::{self, Receiver, Sender, TryRecvError},
 };
@@ -218,24 +218,6 @@ pub enum UpdateCheckOrigin {
     Automatic,
     Manual,
 }
-
-/// Errors returned while creating or updating the tray UI.
-#[derive(Debug)]
-pub struct TrayError(String);
-
-impl TrayError {
-    fn new(message: impl Into<String>) -> Self {
-        Self(message.into())
-    }
-}
-
-impl fmt::Display for TrayError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl Error for TrayError {}
 
 /// Owns the native tray icon, its menu and the receiver for application actions.
 pub struct TrayController {

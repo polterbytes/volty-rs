@@ -421,7 +421,6 @@ impl Example {
             .custom(
                 ButtonCustomVariant::new(cx)
                     .color(fill)
-                    .border(border)
                     .foreground(if selected && charging {
                         accent
                     } else if selected || card {
@@ -429,15 +428,12 @@ impl Example {
                     } else {
                         p.muted
                     })
-                    .hover(if selected {
-                        fill.blend(p.text.opacity(0.08))
-                    } else {
-                        p.raised.blend(p.text.opacity(0.06))
-                    })
-                    .active(p.raised.blend(accent.opacity(0.25)))
+                    .hover(fill.blend(p.text.opacity(0.08)))
+                    .active(fill.blend(p.text.opacity(0.15)))
                     .shadow(self.style == Style::Soft && card),
             )
             .rounded(px(self.style.radius()))
+            .border_color(border)
             .border_1()
             .when(edge, |button| button.border_l(px(3.)))
             .when(

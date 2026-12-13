@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Volty E2E session environment
+Exec=/home/volty/.local/bin/volty-session-env xfce
+OnlyShowIn=XFCE;
+NoDisplay=true

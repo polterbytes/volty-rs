@@ -7,24 +7,26 @@ members = [
     "crates/volty-tray",
 ]
 resolver = "2"
-exclude = ["vendor/stacksafe-macro"]
-
-[patch.crates-io]
-# GPUI 0.2.2 uses stacksafe 0.1. Remove the macro's dependency on
-# proc-macro-error2, which triggers a future-incompatibility lint.
-stacksafe-macro = { path = "vendor/stacksafe-macro" }
 
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "1.1"
 volty-battery = { path = "crates/volty-battery" }
+gpui = { git = "https://github.com/zed-industries/gpui", rev = "fec8316f3b2a38c5b6b5c75c4b19c287a7114b04", default-features = false }
+gpui_platform = { git = "https://github.com/zed-industries/gpui", rev = "fec8316f3b2a38c5b6b5c75c4b19c287a7114b04", default-features = false }
+gpui-component = { git = "https://github.com/longbridge/gpui-kit", rev = "c21e755cb4af6e97a74315eea2a9c40884eb2abc" }
+
+[patch.crates-io]
+# Keep GPUI Kit's registry dependencies on the same revision as Volty.
+gpui = { git = "https://github.com/zed-industries/gpui", rev = "fec8316f3b2a38c5b6b5c75c4b19c287a7114b04" }
+gpui_platform = { git = "https://github.com/zed-industries/gpui", rev = "fec8316f3b2a38c5b6b5c75c4b19c287a7114b04" }
 
 [workspace.package]
 version = "1.0.0"
 edition = "2021"
 license = "MIT"
-rust-version = "1.99"
+rust-version = "1.100.0"
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "warn"

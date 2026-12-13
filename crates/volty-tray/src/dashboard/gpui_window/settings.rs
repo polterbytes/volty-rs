@@ -7,7 +7,7 @@ use gpui::{
 use gpui_component::{
     button::{Button, ButtonVariants},
     input::{Input, InputEvent, InputState},
-    scroll::{Scrollbar, ScrollbarShow},
+    scroll::{Scrollbar, ScrollbarMode},
 };
 
 use crate::{
@@ -37,7 +37,7 @@ const SETTINGS_SECTIONS: [&str; 5] = [
     "Battery alerts",
     "Appearance & tray",
     "Battery colors",
-    "Windows startup",
+    "Startup",
     "About",
 ];
 const ABOUT_SECTION: usize = SETTINGS_SECTIONS.len() - 1;
@@ -229,7 +229,7 @@ impl State {
             }
         }
         let images = [TrayIconTheme::Dark, TrayIconTheme::Light].map(|sample| {
-            let theme = if key.theme == TrayIconTheme::System {
+            let theme = if cfg!(windows) && key.theme == TrayIconTheme::System {
                 sample
             } else {
                 key.theme
@@ -499,7 +499,7 @@ impl Dashboard {
                 "App theme",
                 model.app_theme.as_str(),
                 &[
-                    ("system", "Match Windows"),
+                    ("system", "Match system"),
                     ("light", "Light"),
                     ("dark", "Dark"),
                 ],
@@ -521,7 +521,14 @@ impl Dashboard {
                 "Tray icon theme",
                 model.tray_icon_theme.as_str(),
                 &[
-                    ("system", "Match Windows"),
+                    (
+                        "system",
+                        if cfg!(windows) {
+                            "Match system"
+                        } else {
+                            "Auto contrast"
+                        },
+                    ),
                     ("light", "Light"),
                     ("dark", "Dark"),
                 ],
@@ -674,7 +681,7 @@ impl Dashboard {
             );
         let startup = section()
             .gap_4()
-            .child(heading("Windows startup", Heading::Section))
+            .child(heading("Startup", Heading::Section))
             .child(
                 row("Start Volty on sign-in", p).child(
                     toggle(
@@ -797,7 +804,8 @@ impl Dashboard {
                         };
                         let text = if active { p.accent } else { p.muted };
                         Button::new(("settings-category", index))
-                            .custom(button_style(p, cx, fill, border, text))
+                            .custom(button_style(p, cx, fill, text))
+                            .border_color(border)
                             .h(px(34.))
                             .w_full()
                             .justify_start()
@@ -834,8 +842,7 @@ impl Dashboard {
                 )
                 .child(
                     div().absolute().inset_0().child(
-                        Scrollbar::vertical(&self.settings.scroll)
-                            .scrollbar_show(ScrollbarShow::Always),
+                        Scrollbar::vertical(&self.settings.scroll).mode(ScrollbarMode::Always),
                     ),
                 ),
         )

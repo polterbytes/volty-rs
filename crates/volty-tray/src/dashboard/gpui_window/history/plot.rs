@@ -252,21 +252,19 @@ impl Dashboard {
                     this.history.drag_start = None;
                 }),
             )
-            .on_scroll_wheel(
-                cx.listener(move |this, event: &gpui::ScrollWheelEvent, _, cx| {
-                    let pan = event.modifiers.shift;
-                    if !pan && !event.modifiers.control && !event.modifiers.platform {
-                        return;
-                    }
-                    let bounds = this.history.plot.get();
-                    let delta = event.delta.pixel_delta(px(24.));
-                    let scroll = f32::from(delta.y + delta.x);
-                    let at = time_at(range, bounds, event.position.x);
-                    this.history.zoom = Some(range.zoom(full, at, scroll, pan));
-                    cx.stop_propagation();
-                    cx.notify();
-                }),
-            )
+            .on_scroll(cx.listener(move |this, event: &gpui::ScrollEvent, _, cx| {
+                let pan = event.modifiers.shift;
+                if !pan && !event.modifiers.control && !event.modifiers.platform {
+                    return;
+                }
+                let bounds = this.history.plot.get();
+                let delta = event.delta.pixel_delta(px(24.));
+                let scroll = f32::from(delta.y + delta.x);
+                let at = time_at(range, bounds, event.position.x);
+                this.history.zoom = Some(range.zoom(full, at, scroll, pan));
+                cx.stop_propagation();
+                cx.notify();
+            }))
     }
 }
 
@@ -363,8 +361,8 @@ struct Geometry {
 }
 
 struct Trace {
-    stroke: Option<gpui::Path<Pixels>>,
-    fill: Option<gpui::Path<Pixels>>,
+    stroke: Option<gpui::Path>,
+    fill: Option<gpui::Path>,
     markers: Vec<(Point<Pixels>, bool)>,
     gaps: Vec<(Point<Pixels>, Point<Pixels>)>,
 }
@@ -991,16 +989,22 @@ impl Plot {
             let mut value_run = plot_text_run(&value, ink);
             value_run.font.weight = FontWeight::SEMIBOLD;
             let name_run = plot_text_run(&label.name, if label.focused { p.text } else { p.muted });
-            let mut runs = vec![value_run, name_run];
+            let runs = vec![value_run, name_run];
             let font_size = typography::CHART_LABEL;
             let text = window
                 .text_system()
                 .line_wrapper(runs[1].font.clone(), font_size)
-                .truncate_line(text.into(), px(RIGHT_INSET - 16.), "…", &mut runs);
+                .truncate_line(
+                    text.into(),
+                    px(RIGHT_INSET - 16.),
+                    "…",
+                    &runs,
+                    gpui::TruncateFrom::End,
+                );
             let shaped = window
                 .text_system()
-                .shape_line(text, font_size, &runs, None);
-            let _ = shaped.paint(origin, px(16.), window, cx);
+                .shape_line(text.0, font_size, &text.1, None);
+            let _ = shaped.paint(origin, px(16.), gpui::TextAlign::Left, None, window, cx);
         }
         let activity_y = graph.bottom() + px(38.);
         let offline_color = rgb(if p.dark { 0x444757 } else { 0xb6bacb }).into();
@@ -1244,7 +1248,14 @@ impl Plot {
                     size(left + width - px(6.) - value_x, px(18.)),
                 );
                 window.with_content_mask(Some(ContentMask { bounds }), |window| {
-                    let _ = value.paint(bounds.origin, px(16.), window, cx);
+                    let _ = value.paint(
+                        bounds.origin,
+                        px(16.),
+                        gpui::TextAlign::Left,
+                        None,
+                        window,
+                        cx,
+                    );
                 });
             }
             if hidden > 0 {
@@ -1612,6 +1623,8 @@ fn text_at(
             snap_edge(origin.y, scale),
         ),
         px(16.),
+        gpui::TextAlign::Left,
+        None,
         window,
         cx,
     );

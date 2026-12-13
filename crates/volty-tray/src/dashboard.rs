@@ -2,6 +2,8 @@
 
 mod gpui_window;
 pub(crate) mod live;
+#[cfg(windows)]
+mod live_windows;
 mod management;
 mod model;
 #[cfg(feature = "ui-preview")]
@@ -10,7 +12,9 @@ mod window;
 
 #[cfg(feature = "ui-preview")]
 pub(crate) use preview::run as run_preview;
-pub(crate) use window::{notify_appearance, notify_dashboard, Page, WINDOW_TITLE};
+pub(crate) use window::Page;
+#[cfg(windows)]
+pub(crate) use window::{notify_appearance, notify_dashboard, WINDOW_TITLE};
 
 use std::{error::Error, io, path::PathBuf};
 
@@ -19,14 +23,13 @@ use management::DashboardBackend;
 
 const DEFAULT_DAYS: u32 = 7;
 
-#[cfg(windows)]
 const DASHBOARD_USAGE: &str =
     "Usage: volty dashboard [--settings | --about] [--days N] [--database PATH]
 
 Opens the native battery history dashboard.
 
 Options:
-  --settings       Open native Windows settings
+  --settings       Open native settings
   --about          Open About Volty
   --days N          Number of days to include (default 7)
   --database PATH   Open a specific SQLite database in read-only mode";
@@ -67,6 +70,8 @@ pub(crate) fn open_local_window(page: Page) -> Result<(), Box<dyn Error>> {
 }
 
 fn open_window(page: Page, days: u32, database: Option<PathBuf>) -> Result<(), Box<dyn Error>> {
+    #[cfg(target_os = "linux")]
+    crate::linux::require_display()?;
     let local = database.is_none();
     let launch = || {
         let path = database.map_or_else(HistoryStore::local_path, Ok)?;
@@ -78,11 +83,11 @@ fn open_window(page: Page, days: u32, database: Option<PathBuf>) -> Result<(), B
             None,
         )
     };
+    #[cfg(windows)]
     if local {
-        crate::run_local_dashboard(page, launch)
-    } else {
-        launch()
+        return crate::run_local_dashboard(page, launch);
     }
+    launch()
 }
 
 fn parse_args(args: &[String]) -> Result<DashboardOptions, Box<dyn Error>> {

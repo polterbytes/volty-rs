@@ -7,11 +7,19 @@ rendering and app behavior.
 volty-battery      Shared BatteryStatus, DeviceId, DeviceLabel, provider trait
 volty-hid          HID interface matching, HID++ and generic HID backends
 volty-bluetooth    Windows Bluetooth battery provider (enabled by default)
-volty-tray         Windows tray app, XInput and HID polling, settings, history and UI
+volty-tray         Windows and Linux tray apps, platform discovery, CLI, history and UI
 volty-capture      Versioned JSONL battery captures and raw HID trace schema
 ```
 
 ## Runtime flow
+
+On Linux, the status CLI and desktop tray use the same monitor. It merges
+HID++ readings with peripheral readings from UPower, BlueZ Battery1 and
+sysfs using device identities. The tray exports a StatusNotifierItem on the
+session bus. The history store, discharge-cycle notification policy,
+dashboard renderer, and capture replay code are shared with Windows.
+
+On Windows the provider flow is:
 
 ```text
 HID interfaces -> supported HID catalog -> HID backend --------+
@@ -66,9 +74,16 @@ The XInput player slot is the best available device identity. See
 
 The Windows tray crate centralizes application icons in `app_icon.rs`.
 `dashboard/model.rs` prepares battery history for the native dashboard. GPUI
-provides the dashboard, Settings, and About in one Windows window.
+provides the dashboard, Settings, and About in one window on Windows and Linux.
 
-## Reactive desktop state
+On Linux, the dashboard reads the tray's `VoltyLiveDevices` property on the
+session bus every five seconds. The tray applies monitoring, recording, and
+alert preferences on its next poll. Autostart uses the user's XDG configuration
+directory. GPUI selects Wayland or X11 from the desktop session. The tray
+publishes 16 and 32 pixel ARGB images over StatusNotifierItem so it also
+works on panels without battery icons in their icon theme.
+
+## Reactive desktop state on Windows
 
 | State | Owner | Consumers |
 | --- | --- | --- |
@@ -117,12 +132,10 @@ the tray and uses cached preview inputs. The startup checkbox reads Windows
 registration when Settings opens and requests a registration change when its
 value is edited.
 
-The desktop changes are concentrated in `dashboard/window/`,
-`dashboard/settings_window.rs` and its `appearance.rs`, and
-`dashboard/design.rs`. `dashboard/live.rs`, `app.rs`, `app/wake.rs`,
-`app/history_recorder.rs`, and `tray.rs` connect the monitor and tray to the windows.
-`dashboard/management.rs` and `history.rs` own history and preference
-operations.
+The shared UI lives in `dashboard/gpui_window/`. The platform-specific
+window and live data code lives in `dashboard/window/`, `dashboard/live_windows.rs`,
+and `linux_desktop.rs`. `dashboard/management.rs` and `history.rs` own history
+and preference operations.
 
 ## Windows validation
 

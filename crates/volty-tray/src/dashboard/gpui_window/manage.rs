@@ -106,7 +106,9 @@ impl Dashboard {
         let sort_header = |column, label: &'static str| {
             let active = self.manage.sort == column;
             Button::new(("manage-sort", column))
-                .custom(button_style(p, cx, p.surface, p.border.opacity(0.), p.text))
+                .custom(button_style(p, cx, p.surface, p.text))
+                .border(BORDER_WIDTH)
+                .border_color(p.border.opacity(0.))
                 .focus(move |style| style.border_color(p.accent))
                 .h(px(30.))
                 .px_0()

@@ -1,6 +1,7 @@
+use crate::tray;
 use std::{
     collections::BTreeMap,
-    env, fs, io,
+    fs, io,
     path::{Path, PathBuf},
     time::UNIX_EPOCH,
 };
@@ -67,8 +68,13 @@ impl DashboardBackend {
 
     pub(super) fn notify_preferences(&self) {
         if !self.is_preview() {
+            #[cfg(target_os = "linux")]
+            crate::linux_desktop::notify_preferences();
+            #[cfg(windows)]
             crate::app::notify_preferences();
+            #[cfg(windows)]
             super::notify_appearance();
+            #[cfg(windows)]
             super::notify_dashboard();
         }
     }
@@ -175,7 +181,7 @@ impl DashboardBackend {
                 .preview_startup
                 .load(std::sync::atomic::Ordering::Relaxed))
         } else {
-            crate::tray::start_on_boot_enabled()
+            tray::start_on_boot_enabled()
         };
         let (start_on_boot, startup_error) = match startup {
             Ok(enabled) => (Some(enabled), None),
@@ -304,6 +310,7 @@ impl DashboardBackend {
             HistoryDeletion::default()
         };
         if self.is_local() {
+            #[cfg(windows)]
             super::notify_dashboard();
         }
         Ok(CleanupResult {
@@ -329,6 +336,7 @@ impl DashboardBackend {
             HistoryDeletion::default()
         };
         if self.is_local() {
+            #[cfg(windows)]
             super::notify_dashboard();
         }
         if !include_preferences {
@@ -356,7 +364,11 @@ impl DashboardBackend {
             }
         };
         if self.is_local() {
+            #[cfg(target_os = "linux")]
+            crate::linux_desktop::notify_preferences();
+            #[cfg(windows)]
             crate::app::notify_preferences();
+            #[cfg(windows)]
             super::notify_dashboard();
         }
         Ok(ForgetResult {
@@ -379,6 +391,7 @@ impl DashboardBackend {
         self.device_state()?
             .set_history_recording_enabled(identity, enabled)?;
         if self.is_local() {
+            #[cfg(windows)]
             super::notify_dashboard();
         }
         Ok(HistoryRecordingResult {
@@ -398,7 +411,11 @@ impl DashboardBackend {
         self.device_state()?
             .set_device_monitored(identity, enabled)?;
         if self.is_local() {
+            #[cfg(target_os = "linux")]
+            crate::linux_desktop::notify_preferences();
+            #[cfg(windows)]
             crate::app::notify_preferences();
+            #[cfg(windows)]
             super::notify_dashboard();
         }
         Ok(())
@@ -435,9 +452,9 @@ impl DashboardBackend {
                     .store(enabled, std::sync::atomic::Ordering::Relaxed);
                 return Ok(());
             }
-            crate::tray::set_start_on_boot_enabled(enabled).map_err(|error| {
+            tray::set_start_on_boot_enabled(enabled).map_err(|error| {
                 io::Error::other(format!(
-                    "configuration and pinned-device settings were saved, but Windows startup could not be updated: {error}"
+                    "configuration was saved, but startup could not be updated: {error}"
                 ))
             })?;
         }
@@ -447,6 +464,12 @@ impl DashboardBackend {
     pub(super) fn test_notification(&self) -> Result<(), Box<dyn std::error::Error>> {
         self.require_mutations()?;
         if !self.is_preview() {
+            #[cfg(target_os = "linux")]
+            crate::linux_desktop::dispatch_notification(
+                &dbus::blocking::Connection::new_session()?,
+                "Volty test · 15%",
+            )?;
+            #[cfg(windows)]
             crate::notify::show_low_battery_notification("Volty test", 15)?;
         }
         Ok(())
@@ -737,7 +760,10 @@ fn artifact_inventory(
 ) -> Result<Vec<ArtifactEntry>, Box<dyn std::error::Error>> {
     let volty_directory = match preview_directory {
         Some(directory) => directory.to_owned(),
-        None => env::var_os("APPDATA")
+        #[cfg(target_os = "linux")]
+        None => crate::linux::state_dir()?,
+        #[cfg(windows)]
+        None => std::env::var_os("APPDATA")
             .map(|path| PathBuf::from(path).join("Volty"))
             .ok_or_else(|| {
                 io::Error::other("could not determine the user application data folder")

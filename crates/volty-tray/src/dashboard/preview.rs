@@ -142,6 +142,8 @@ pub(crate) fn run(args: &[String]) -> Result<(), Box<dyn Error>> {
         return Ok(());
     }
     let options = Options::parse(args)?;
+    #[cfg(target_os = "linux")]
+    crate::linux::require_display()?;
     let profile = Profile::create()?;
     let sparse = options.history_state == Some(HistoryPreview::SparseMouse);
     let live = seed(

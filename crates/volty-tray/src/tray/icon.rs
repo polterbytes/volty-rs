@@ -1,3 +1,4 @@
+#[cfg(windows)]
 use std::{path::PathBuf, sync::OnceLock};
 
 use image::{Rgba, RgbaImage};
@@ -6,12 +7,14 @@ use swash::{
     shape::ShapeContext,
     FontRef,
 };
+#[cfg(windows)]
 use tray_icon::Icon;
 
 use super::TrayError;
 use crate::config::BatteryColorMap;
 
 pub(super) const ICON_SIZE: u32 = 16;
+#[cfg(windows)]
 static PERCENTAGE_FONT: OnceLock<Result<Vec<u8>, String>> = OnceLock::new();
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -30,7 +33,7 @@ impl IconTheme {
 }
 
 /// Renders an RGBA battery-level icon. Supported sizes are 16 and 32 pixels square.
-#[cfg(test)]
+#[cfg(all(test, windows))]
 fn battery_rgba(percentage: u8, size: u32) -> Result<Vec<u8>, TrayError> {
     battery_rgba_with_color_map(
         percentage,
@@ -40,7 +43,7 @@ fn battery_rgba(percentage: u8, size: u32) -> Result<Vec<u8>, TrayError> {
     )
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 fn battery_rgba_with_color_map(
     percentage: u8,
     size: u32,
@@ -86,13 +89,14 @@ pub(super) fn preview_rgba(
 }
 
 /// Produces a battery-level icon at 16×16 or 32×32 pixels.
-#[cfg(test)]
+#[cfg(all(test, windows))]
 fn battery_icon_at_size(percentage: u8, size: u32) -> Result<Icon, TrayError> {
     let rgba = battery_rgba(percentage, size)?;
     Icon::from_rgba(rgba, size, size)
         .map_err(|error| TrayError::new(format!("could not create battery icon: {error}")))
 }
 
+#[cfg(windows)]
 pub(super) fn battery_icon_at_size_with_color_map(
     percentage: u8,
     size: u32,
@@ -144,6 +148,7 @@ fn render_battery(
     Ok(rendered)
 }
 
+#[cfg(windows)]
 pub(super) fn percentage_icon_at_size_with_color_map(
     percentage: u8,
     size: u32,
@@ -156,7 +161,7 @@ pub(super) fn percentage_icon_at_size_with_color_map(
         .map_err(|error| TrayError::new(format!("could not create percentage icon: {error}")))
 }
 
-/// Renders number-only digits using the Windows Segoe UI font.
+/// Renders number-only digits using the tray font.
 fn render_percentage(
     percentage: u8,
     size: u32,
@@ -194,6 +199,13 @@ fn render_percentage(
     Ok(image)
 }
 
+#[cfg(target_os = "linux")]
+fn percentage_font() -> Result<FontRef<'static>, TrayError> {
+    FontRef::from_index(include_bytes!("../../assets/fonts/Inter-SemiBold.ttf"), 0)
+        .ok_or_else(|| TrayError::new("could not load the bundled Inter font"))
+}
+
+#[cfg(windows)]
 fn percentage_font() -> Result<FontRef<'static>, TrayError> {
     PERCENTAGE_FONT
         .get_or_init(load_percentage_font)
@@ -206,6 +218,7 @@ fn percentage_font() -> Result<FontRef<'static>, TrayError> {
         })
 }
 
+#[cfg(windows)]
 fn load_percentage_font() -> Result<Vec<u8>, String> {
     let windows_directory = std::env::var_os("WINDIR")
         .map(PathBuf::from)
@@ -411,7 +424,7 @@ fn composite_mask(image: &mut RgbaImage, mask: &[u8], color: [u8; 3]) {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 fn percentage_rgba(percentage: u8, size: u32) -> Result<Vec<u8>, TrayError> {
     validate_icon_size(size)?;
     Ok(render_percentage(
@@ -429,6 +442,7 @@ pub(super) fn unknown_battery_rgba(size: u32, theme: IconTheme) -> Result<Vec<u8
     Ok(render_unknown_battery(size, theme).into_raw())
 }
 
+#[cfg(windows)]
 pub(super) fn unknown_battery_icon_at_size(size: u32, theme: IconTheme) -> Result<Icon, TrayError> {
     let rgba = unknown_battery_rgba(size, theme)?;
     Icon::from_rgba(rgba, size, size)
@@ -675,7 +689,7 @@ fn downsample_icon(image: RgbaImage, size: u32) -> RgbaImage {
     output
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod tests {
     use super::*;
 

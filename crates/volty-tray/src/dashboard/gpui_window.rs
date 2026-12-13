@@ -11,9 +11,8 @@ mod typography;
 use std::{borrow::Cow, cell::RefCell, error::Error, rc::Rc, sync::Arc};
 
 use gpui::{
-    div, img, prelude::*, px, rgb, size, App, Application, Bounds, Context, Div, FontWeight, Hsla,
-    RenderImage, TitlebarOptions, Window, WindowAppearance, WindowBounds, WindowControlArea,
-    WindowOptions,
+    div, img, prelude::*, px, rgb, size, App, Bounds, Context, Div, FontWeight, Hsla, RenderImage,
+    TitlebarOptions, Window, WindowAppearance, WindowBounds, WindowControlArea, WindowOptions,
 };
 use gpui_component::{
     button::{Button, ButtonVariants},
@@ -32,7 +31,7 @@ use super::{
     live::LiveDevice,
     management::DashboardBackend,
     window::{
-        platform::{LiveUpdate, Signal, WindowSignals},
+        platform::{LiveUpdate, WindowSignals},
         worker::{Action, Confirmation, Reply, Snapshot, Worker},
         Page, WINDOW_TITLE,
     },
@@ -127,7 +126,7 @@ pub(super) fn open(
 
     let open_result = Rc::new(RefCell::new(None));
     let result = Rc::clone(&open_result);
-    let app = Application::new().with_assets(controls::ControlIcons);
+    let app = gpui_platform::application().with_assets(controls::ControlIcons);
     app.run(move |cx| {
         gpui_component::init(cx);
         let fonts: [&[u8]; 3] = [
@@ -149,125 +148,139 @@ pub(super) fn open(
             [1240, default_height(height)]
         });
         let bounds = Bounds::centered(None, size(px(width as f32), px(height as f32)), cx);
-        let opened = cx.open_window(
-            WindowOptions {
-                titlebar: Some(TitlebarOptions {
-                    appears_transparent: true,
-                    title: Some(title.into()),
-                    ..Default::default()
-                }),
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                window_min_size: Some(size(px(660.), px(460.))),
-                ..Default::default()
-            },
-            move |window, cx| {
-                let view = cx.new(|cx: &mut Context<Dashboard>| {
-                    // Start Tab navigation inside the GPUI component root.
-                    let focus = cx.focus_handle();
-                    window.focus(&focus);
-                    let mut dashboard = Dashboard {
-                        focus,
-                        worker,
-                        settings,
-                        signals,
-                        live: None,
-                        live_at: None,
-                        theme,
-                        days,
-                        page,
-                        #[cfg(feature = "ui-preview")]
-                        fixture: None,
-                        #[cfg(feature = "ui-preview")]
-                        controls: None,
-                        brand,
-                        show_font_license: false,
-                        snapshot: None,
-                        loading: false,
-                        refresh_pending: false,
-                        busy: false,
-                        close_after_export: false,
-                        status: None,
-                        confirmation: None,
-                        history: history::State::new(),
-                        manage: Default::default(),
-                    };
-                    #[cfg(feature = "ui-preview")]
-                    if let Some(preview) = preview {
-                        dashboard.live = Some(preview.live);
-                        dashboard.controls = preview.controls.then(control_preview::State::default);
-                        dashboard.fixture = Some(Fixture {
-                            typography: preview.typography,
-                            cleanup: preview.cleanup,
-                            title_ready: false,
-                        });
-                        dashboard
-                            .settings
-                            .configure_preview(preview.invalid_settings, preview.settings_section);
-                        dashboard.history.configure_preview(preview.history_state);
-                    }
-                    dashboard.refresh();
-                    if matches!(page, Page::Settings | Page::About)
-                        && !dashboard.standalone_preview()
-                    {
-                        dashboard.set_page(page);
-                    }
-                    dashboard.sync_theme(window, cx);
-                    cx.observe_window_appearance(window, |this, window, cx| {
-                        this.sync_theme(window, cx);
-                        cx.notify();
-                    })
-                    .detach();
-                    let weak = cx.weak_entity();
-                    window.on_window_should_close(cx, move |window, cx| {
-                        weak.update(cx, |this, cx| this.can_close(window, cx))
-                            .unwrap_or(true)
-                    });
-                    cx.spawn_in(window, async move |weak, cx| {
-                        while events.recv().await.is_ok() {
-                            if cx
-                                .update(|window, cx| {
-                                    weak.update(cx, |this, cx| this.update(window, cx))
-                                })
-                                .is_err()
-                            {
-                                break;
-                            }
-                        }
-                    })
-                    .detach();
-                    cx.spawn_in(window, async move |weak, cx| loop {
-                        gpui::Timer::after(std::time::Duration::from_secs(60)).await;
-                        if cx
-                            .update(|_, cx| {
-                                weak.update(cx, |this, cx| {
-                                    if this.page == Page::History {
-                                        cx.notify();
-                                    }
-                                })
-                            })
-                            .is_err()
-                        {
-                            break;
-                        }
-                    })
-                    .detach();
-                    dashboard
-                });
-                cx.new(|cx| Root::new(view, window, cx))
-            },
-        );
-        if let Err(error) = opened {
-            *result.borrow_mut() = Some(error);
-            cx.quit();
-            return;
-        }
-        cx.on_window_closed(|cx| {
+        cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
                 cx.quit();
             }
         })
         .detach();
-        cx.activate(true);
+        let open_result = Rc::clone(&result);
+        cx.spawn(async move |cx| {
+            let opened = cx
+                .open_window(
+                    WindowOptions {
+                        #[cfg(target_os = "linux")]
+                        app_id: Some("volty".into()),
+                        titlebar: Some(TitlebarOptions {
+                            appears_transparent: true,
+                            title: Some(title.into()),
+                            ..Default::default()
+                        }),
+                        window_bounds: Some(WindowBounds::Windowed(bounds)),
+                        window_min_size: Some(size(px(660.), px(460.))),
+                        ..Default::default()
+                    },
+                    move |window, cx| {
+                        #[cfg(target_os = "linux")]
+                        window.set_window_title(title);
+                        let view = cx.new(|cx: &mut Context<Dashboard>| {
+                            // Start Tab navigation inside the GPUI component root.
+                            let focus = cx.focus_handle();
+                            window.focus(&focus, cx);
+                            let mut dashboard = Dashboard {
+                                focus,
+                                worker,
+                                settings,
+                                signals,
+                                live: None,
+                                live_at: None,
+                                theme,
+                                days,
+                                page,
+                                #[cfg(feature = "ui-preview")]
+                                fixture: None,
+                                #[cfg(feature = "ui-preview")]
+                                controls: None,
+                                brand,
+                                show_font_license: false,
+                                snapshot: None,
+                                loading: false,
+                                refresh_pending: false,
+                                busy: false,
+                                close_after_export: false,
+                                status: None,
+                                confirmation: None,
+                                history: history::State::new(),
+                                manage: Default::default(),
+                            };
+                            #[cfg(feature = "ui-preview")]
+                            if let Some(preview) = preview {
+                                dashboard.live = Some(preview.live);
+                                dashboard.controls =
+                                    preview.controls.then(control_preview::State::default);
+                                dashboard.fixture = Some(Fixture {
+                                    typography: preview.typography,
+                                    cleanup: preview.cleanup,
+                                    title_ready: false,
+                                });
+                                dashboard.settings.configure_preview(
+                                    preview.invalid_settings,
+                                    preview.settings_section,
+                                );
+                                dashboard.history.configure_preview(preview.history_state);
+                            }
+                            dashboard.refresh();
+                            if matches!(page, Page::Settings | Page::About)
+                                && !dashboard.standalone_preview()
+                            {
+                                dashboard.set_page(page);
+                            }
+                            dashboard.sync_theme(window, cx);
+                            cx.observe_window_appearance(window, |this, window, cx| {
+                                this.sync_theme(window, cx);
+                                cx.notify();
+                            })
+                            .detach();
+                            let weak = cx.weak_entity();
+                            window.on_window_should_close(cx, move |window, cx| {
+                                weak.update(cx, |this, cx| this.can_close(window, cx))
+                                    .unwrap_or(true)
+                            });
+                            cx.spawn_in(window, async move |weak, cx| {
+                                while events.recv().await.is_ok() {
+                                    if cx
+                                        .update(|window, cx| {
+                                            weak.update(cx, |this, cx| this.update(window, cx))
+                                        })
+                                        .is_err()
+                                    {
+                                        break;
+                                    }
+                                }
+                            })
+                            .detach();
+                            cx.spawn_in(window, async move |weak, cx| loop {
+                                cx.background_executor()
+                                    .timer(std::time::Duration::from_secs(60))
+                                    .await;
+                                if cx
+                                    .update(|_, cx| {
+                                        weak.update(cx, |this, cx| {
+                                            if this.page == Page::History {
+                                                cx.notify();
+                                            }
+                                        })
+                                    })
+                                    .is_err()
+                                {
+                                    break;
+                                }
+                            })
+                            .detach();
+                            dashboard
+                        });
+                        cx.new(|cx| Root::new(view, window, cx))
+                    },
+                )
+                .await;
+            if let Err(error) = opened {
+                *open_result.borrow_mut() = Some(error);
+                cx.update(|cx| cx.quit());
+                return;
+            }
+            cx.update(|cx| cx.activate(true));
+        })
+        .detach();
     });
     if let Some(error) = open_result.take() {
         return Err(error.into());
@@ -349,8 +362,15 @@ impl Dashboard {
 
     fn update(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(signals) = &self.signals {
+            #[cfg(windows)]
             let changed = signals.take_change();
+            #[cfg(windows)]
             let live = signals.take_live(|| {});
+            #[cfg(target_os = "linux")]
+            let live = signals.take_live();
+            #[cfg(target_os = "linux")]
+            let changed = live.is_some();
+            #[cfg(windows)]
             let pending: Vec<_> = signals.receive.try_iter().collect();
             if let Some(LiveUpdate(live)) = live {
                 self.live_at = crate::history::unix_now().ok();
@@ -359,7 +379,9 @@ impl Dashboard {
             if changed {
                 self.refresh();
             }
+            #[cfg(windows)]
             for signal in pending {
+                use super::window::platform::Signal;
                 match signal {
                     Signal::Activate => {
                         window.activate_window();
@@ -550,6 +572,23 @@ impl Render for Dashboard {
                     .tab_stop(false),
             );
         let scale = window.scale_factor();
+        let title_drag = div()
+            .id("title-bar-drag")
+            .flex_1()
+            .min_w(px(48.))
+            .h_full()
+            .window_control_area(WindowControlArea::Drag);
+        #[cfg(target_os = "linux")]
+        let title_drag = title_drag.on_mouse_down(
+            gpui::MouseButton::Left,
+            cx.listener(|_, event: &gpui::MouseDownEvent, window, _| {
+                if event.click_count > 1 {
+                    window.zoom_window();
+                } else {
+                    window.start_window_move();
+                }
+            }),
+        );
         let header = div()
             .flex()
             .flex_none()
@@ -597,10 +636,10 @@ impl Render for Dashboard {
                                 } else {
                                     palette.surface
                                 },
-                                palette.surface.opacity(0.),
                                 ink,
                             ))
                             .border(BORDER_WIDTH)
+                            .border_color(palette.surface.opacity(0.))
                             .focus(move |style| style.border_color(palette.accent))
                             .rounded(tokens::CONTROL_RADIUS)
                             .h(px(32.))
@@ -628,25 +667,14 @@ impl Render for Dashboard {
                     }),
                 )
             })
-            .child(
-                div()
-                    .id("title-bar-drag")
-                    .flex_1()
-                    .min_w(px(48.))
-                    .h_full()
-                    .window_control_area(WindowControlArea::Drag),
-            )
+            .child(title_drag)
             .children(
                 [
-                    ("minimize", "\u{e921}", WindowControlArea::Min),
-                    if window.is_maximized() {
-                        ("restore", "\u{e923}", WindowControlArea::Max)
-                    } else {
-                        ("maximize", "\u{e922}", WindowControlArea::Max)
-                    },
-                    ("close", "\u{e8bb}", WindowControlArea::Close),
+                    ("minimize", WindowControlArea::Min),
+                    ("maximize", WindowControlArea::Max),
+                    ("close", WindowControlArea::Close),
                 ]
-                .map(|(id, glyph, area)| window_control(id, glyph, area, palette)),
+                .map(|(id, area)| window_control(id, area, palette, window.is_maximized(), cx)),
             );
         #[cfg(feature = "ui-preview")]
         if self.fixture.as_ref().is_some_and(|f| f.typography) {
@@ -714,12 +742,18 @@ impl Render for Dashboard {
 
 fn window_control(
     id: &'static str,
-    glyph: &'static str,
     area: WindowControlArea,
     palette: Colors,
+    maximized: bool,
+    _cx: &mut Context<Dashboard>,
 ) -> impl IntoElement {
+    let id = if area == WindowControlArea::Max && maximized {
+        "restore"
+    } else {
+        id
+    };
     let close = area == WindowControlArea::Close;
-    div()
+    let control = div()
         .id(id)
         .window_control_area(area)
         .flex()
@@ -728,23 +762,119 @@ fn window_control(
         .justify_center()
         .w(px(46.))
         .h_full()
-        .font_family("Segoe MDL2 Assets")
+        .text_color(palette.text)
         .text_size(px(10.))
         .hover(move |style| {
             if close {
-                style.bg(rgb(0xc42b1c)).text_color(rgb(0xffffff))
+                #[cfg(target_os = "linux")]
+                {
+                    style.bg(if palette.dark {
+                        rgb(0x9a2637)
+                    } else {
+                        rgb(0xff99a4)
+                    })
+                }
+                #[cfg(not(target_os = "linux"))]
+                {
+                    style.bg(rgb(0xc42b1c)).text_color(rgb(0xffffff))
+                }
             } else {
                 style.bg(palette.raised)
             }
         })
         .active(move |style| {
             if close {
-                style.bg(rgb(0xa61e14)).text_color(rgb(0xffffff))
+                #[cfg(target_os = "linux")]
+                {
+                    style.bg(if palette.dark {
+                        rgb(0x74202e)
+                    } else {
+                        rgb(0xf07d8a)
+                    })
+                }
+                #[cfg(not(target_os = "linux"))]
+                {
+                    style.bg(rgb(0xa61e14)).text_color(rgb(0xffffff))
+                }
             } else {
                 style.bg(palette.raised.blend(palette.text.opacity(0.10)))
             }
-        })
-        .child(glyph)
+        });
+    let control = control.child(window_control_icon(area, maximized, palette));
+    #[cfg(target_os = "linux")]
+    let control = control.on_click(_cx.listener(move |this, _, window, cx| match area {
+        WindowControlArea::Min => window.minimize_window(),
+        WindowControlArea::Max => window.zoom_window(),
+        WindowControlArea::Close => {
+            if this.can_close(window, cx) {
+                window.remove_window();
+            }
+        }
+        WindowControlArea::Drag => {}
+    }));
+    control
+}
+
+fn window_control_icon(
+    area: WindowControlArea,
+    maximized: bool,
+    _palette: Colors,
+) -> impl IntoElement {
+    #[cfg(target_os = "linux")]
+    {
+        let ink = _palette.text;
+        match area {
+            WindowControlArea::Min => div().w(px(10.)).h(px(1.)).bg(ink),
+            WindowControlArea::Max if maximized => div()
+                .relative()
+                .w(px(12.))
+                .h(px(12.))
+                .child(
+                    div()
+                        .absolute()
+                        .top(px(1.))
+                        .left(px(1.))
+                        .w(px(8.))
+                        .h(px(8.))
+                        .border(BORDER_WIDTH)
+                        .border_color(ink),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .bottom(px(1.))
+                        .right(px(1.))
+                        .w(px(8.))
+                        .h(px(8.))
+                        .border(BORDER_WIDTH)
+                        .border_color(ink),
+                ),
+            WindowControlArea::Max => div()
+                .w(px(11.))
+                .h(px(11.))
+                .border(BORDER_WIDTH)
+                .border_color(ink),
+            WindowControlArea::Close => div()
+                .text_size(px(18.))
+                .font_weight(gpui::FontWeight::LIGHT)
+                .child("×"),
+            WindowControlArea::Drag => div(),
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let glyph = match area {
+            WindowControlArea::Min => "\u{e921}",
+            WindowControlArea::Max if maximized => "\u{e923}",
+            WindowControlArea::Max => "\u{e922}",
+            WindowControlArea::Close => "\u{e8bb}",
+            WindowControlArea::Drag => "",
+        };
+        div()
+            .font_family("Segoe MDL2 Assets")
+            .text_size(px(10.))
+            .child(glyph)
+    }
 }
 
 fn left_accent(color: Hsla) -> Div {
@@ -805,27 +935,78 @@ fn metric(value: impl Into<gpui::SharedString>, compact: bool) -> Div {
 }
 
 fn about(p: Colors, brand: Arc<RenderImage>, license: bool, cx: &mut Context<Dashboard>) -> Div {
-    div().flex().flex_col().gap(SECTION_GAP)
-            .child(section().p_4()
-                .child(div().flex().items_center().gap_3()
-                    .child(img(brand).size(px(40.)))
-                    .child(div().child(heading("Volty", Heading::Page))
-                        .child(caption(concat!("Polterbytes · Version ", env!("CARGO_PKG_VERSION")), p))))
-                .child("Volty monitors the battery level of supported devices from the Windows system tray.")
-                .child(caption("Volty is built and maintained by Philipp Polterauer.", p))
-                .child(div().flex().flex_wrap().gap_2()
-                    .child(button("documentation", "Documentation", p, false, true, cx)
-                        .on_click(|_, _, cx| cx.open_url("https://polterbytes.github.io/volty-rs/")))
-                    .child(button("github", "Star on GitHub", p, false, true, cx)
-                        .on_click(|_, _, cx| cx.open_url("https://github.com/polterbytes/volty-rs")))))
-            .child(divided_section(p).min_h_0().items_start()
-                .child(button("font-license-toggle", "Inter font license", p, false, true, cx)
-                    .child(icon(if license { IconName::ChevronDown } else { IconName::ChevronRight }, p.text))
+    div()
+        .flex()
+        .flex_col()
+        .gap(SECTION_GAP)
+        .child(
+            section()
+                .p_4()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_3()
+                        .child(img(brand).size(px(40.)))
+                        .child(div().child(heading("Volty", Heading::Page)).child(caption(
+                            concat!("Polterbytes · Version ", env!("CARGO_PKG_VERSION")),
+                            p,
+                        ))),
+                )
+                .child(
+                    "Volty monitors the battery level of supported devices from the system tray.",
+                )
+                .child(caption(
+                    "Volty is built and maintained by Philipp Polterauer.",
+                    p,
+                ))
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap_2()
+                        .child(
+                            button("documentation", "Documentation", p, false, true, cx).on_click(
+                                |_, _, cx| cx.open_url("https://polterbytes.github.io/volty-rs/"),
+                            ),
+                        )
+                        .child(
+                            button("github", "Star on GitHub", p, false, true, cx).on_click(
+                                |_, _, cx| cx.open_url("https://github.com/polterbytes/volty-rs"),
+                            ),
+                        ),
+                ),
+        )
+        .child(
+            divided_section(p)
+                .min_h_0()
+                .items_start()
+                .child(
+                    button(
+                        "font-license-toggle",
+                        "Inter font license",
+                        p,
+                        false,
+                        true,
+                        cx,
+                    )
+                    .child(icon(
+                        if license {
+                            IconName::ChevronDown
+                        } else {
+                            IconName::ChevronRight
+                        },
+                        p.text,
+                    ))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.show_font_license = !this.show_font_license;
                         cx.notify();
-                    })))
-                .when(license, |panel| panel.child(caption(include_str!("../../assets/fonts/Inter-OFL.txt"), p))))
+                    })),
+                )
+                .when(license, |panel| {
+                    panel.child(caption(include_str!("../../assets/fonts/Inter-OFL.txt"), p))
+                }),
+        )
 }
 
 #[cfg(feature = "ui-preview")]

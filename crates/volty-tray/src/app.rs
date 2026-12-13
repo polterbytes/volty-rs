@@ -8,7 +8,6 @@ mod poll;
 mod session;
 mod startup;
 mod wake;
-pub(crate) use battery_eta::format_battery_eta;
 pub(crate) use wake::notify_preferences;
 
 use device_ui::{
@@ -16,7 +15,7 @@ use device_ui::{
     update_visible_devices,
 };
 use history_recorder::HistoryRecorder;
-use labels::{append_config_error, battery_is_full, battery_status_label};
+use labels::{append_config_error, battery_status_label};
 use liveness::Liveness;
 use notifications::{process_device_reading, DeviceNotifications};
 use poll::PollUpdate;

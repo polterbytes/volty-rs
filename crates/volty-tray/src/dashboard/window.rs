@@ -1,9 +1,14 @@
 pub(super) mod chart;
+#[cfg(target_os = "linux")]
+mod linux;
 pub(super) mod platform;
 pub(super) mod settings;
+#[cfg(windows)]
+mod windows;
 pub(super) mod worker;
 
-pub(crate) use platform::{notify_appearance, notify_dashboard, notify_live};
+#[cfg(windows)]
+pub(crate) use windows::{notify_appearance, notify_dashboard, notify_live};
 
 pub(crate) const WINDOW_TITLE: &str = if cfg!(feature = "dashboard") {
     "Volty Dashboard"

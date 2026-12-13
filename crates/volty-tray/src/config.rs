@@ -1,5 +1,6 @@
+#[cfg(any(windows, test))]
+use std::collections::BTreeMap;
 use std::{
-    collections::BTreeMap,
     error::Error,
     fmt, fs,
     io::Write,
@@ -11,8 +12,7 @@ use toml_edit::DocumentMut;
 
 use crate::state::{TrayIconStyle, TrayIconTheme};
 
-pub const DEFAULT_LOW_BATTERY_THRESHOLDS: &[u8] = &[20, 10, 5];
-pub const DEFAULT_LOW_BATTERY_COOLDOWN_MINUTES: u64 = 120;
+use crate::notify::{DEFAULT_LOW_BATTERY_COOLDOWN_MINUTES, DEFAULT_LOW_BATTERY_THRESHOLDS};
 pub const DEFAULT_POLL_INTERVAL_SECONDS: u64 = 5;
 pub const DEFAULT_RETRY_INTERVAL_SECONDS: u64 = 15;
 pub const DEFAULT_BATTERY_ETA_WINDOW_MINUTES: u64 = 10;
@@ -151,6 +151,7 @@ impl LogLevel {
         }
     }
 
+    #[cfg(any(windows, test))]
     pub fn includes(self, event_level: Self) -> bool {
         event_level <= self
     }
@@ -213,6 +214,7 @@ impl AppConfig {
         parse_toml(&contents, &path)
     }
 
+    #[cfg(windows)]
     pub fn ensure_config_file() -> Result<PathBuf, ConfigError> {
         let path = config_path()
             .ok_or_else(|| ConfigError::new("could not determine the user configuration folder"))?;
@@ -345,6 +347,7 @@ pub fn config_path() -> Option<PathBuf> {
     }
 }
 
+#[cfg(windows)]
 pub fn load_legacy_monitored_devices() -> Result<BTreeMap<String, bool>, ConfigError> {
     let Some(path) = config_path() else {
         return Ok(BTreeMap::new());
@@ -361,6 +364,7 @@ fn config_file_exists(path: &Path) -> Result<bool, ConfigError> {
     })
 }
 
+#[cfg(any(windows, test))]
 fn load_legacy_monitored_devices_from(
     path: impl AsRef<Path>,
 ) -> Result<BTreeMap<String, bool>, ConfigError> {
@@ -408,6 +412,7 @@ fn load_legacy_monitored_devices_from(
     Ok(monitored_devices)
 }
 
+#[cfg(windows)]
 pub fn remove_legacy_monitored_devices() -> Result<(), ConfigError> {
     let Some(path) = config_path() else {
         return Ok(());
@@ -521,6 +526,7 @@ fn update_config_document(
     })
 }
 
+#[cfg(any(windows, test))]
 fn remove_legacy_monitored_devices_from(path: impl AsRef<Path>) -> Result<(), ConfigError> {
     let path = path.as_ref();
     if !config_file_exists(path)? {
