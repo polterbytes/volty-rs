@@ -1,5 +1,16 @@
 # Troubleshooting and diagnostics
 
+## Linux desktop
+
+Run `volty status` as your desktop user. It shows the source of each current
+reading and prints discovery warnings in the terminal. It also works without
+a display. For ongoing monitoring and recording, start `volty tray`.
+
+- **No icon** — Check that the panel supports StatusNotifierItem and the desktop session has a D-Bus session bus. See [Linux setup](installation.md#ubuntu-2404-lts).
+- **Missing device** — Wake it, check the connection and choose **Refresh now**. For Logitech USB devices, reload the packaged udev rules and reconnect the receiver. For Bluetooth devices, check that BlueZ or UPower exposes a battery reading.
+- **No dashboard** — Run `volty --help`. If `dashboard` is absent, install the full package. Both editions need a Wayland or X11 display and a Vulkan driver for Settings.
+- **Need a report** — Linux uses terminal commands for diagnostics. Follow the [Linux capture procedure](hardware-capture.md#linux-snapshots) and review the file before sharing it.
+
 ## Diagnose and report an issue
 
 Choose **Show Advanced Options → Diagnose / Report an Issue** to open the
@@ -29,15 +40,16 @@ volty dashboard --days 14
 volty dashboard --database .\battery-history.sqlite3
 ```
 
-By default, the dashboard opens in a native window and covers the last seven
-days.
-Opening it again brings the existing window to the foreground and refreshes its
-data. Use the device list and date-range picker to browse battery and activity
-charts, or export the selected device's readings to CSV.
-The native window supports filtering by device, previewing age- and inactivity-
-based history cleanup, forgetting one device's history or Volty preferences,
-and pausing or resuming future history recording without changing monitoring.
-It can also list and delete managed capture and diagnostic report files.
+The full build starts in **Auto**. It loads up to seven days of readings for
+each device, counting back from that device’s latest sample. Select an offline
+mouse to see its last recorded session even when another device is reporting
+now. **24h**, **7d** and **30d** count back from today. **All** shows the
+retained history. Use `--days N` to start with a fixed window.
+
+Select a time range to zoom or inspect readings, then export readings to CSV.
+Open **Settings → Manage data** to pause recording, review cleanup by age or
+inactivity, reset device preferences or delete diagnostic files. The tray-only
+build provides `volty history --csv` for export.
 
 Databases opened with `--database` are read-only. Raw HID traces
 created with `volty hid sniff --output <path>` are stored at the selected path,

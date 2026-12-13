@@ -1,5 +1,5 @@
 pkgname=volty
-pkgver=1.0.0
+pkgver=1.1.0
 pkgrel=1
 pkgdesc='Monitor supported peripheral battery levels from the system tray'
 arch=('x86_64')
@@ -14,7 +14,7 @@ optdepends=('bluez: Bluetooth peripheral battery readings'
 options=('!debug' '!lto')
 prepare() {
     mkdir -p "$srcdir/volty"
-    cp -r "$startdir"/../../{Cargo.toml,Cargo.lock,crates,vendor,LICENSE} "$srcdir/volty/"
+    cp -r "$startdir"/../../{Cargo.toml,Cargo.lock,crates,LICENSE} "$srcdir/volty/"
     cd "$srcdir/volty"
     mkdir -p packaging
     cp -r "$startdir/../../packaging/linux" packaging/

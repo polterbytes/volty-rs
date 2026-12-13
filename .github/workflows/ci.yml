@@ -82,6 +82,11 @@ jobs:
           xvfb-run -a -s "-screen 0 1280x800x24" dbus-run-session -- \
             cargo test -p volty-tray --all-features --locked --test linux_status_notifier --test linux_desktop -- --ignored --test-threads=1
 
+      - name: Test Linux tray-only menu and Settings
+        run: |
+          xvfb-run -a -s "-screen 0 1280x800x24" dbus-run-session -- \
+            cargo test -p volty-tray --no-default-features --features bluetooth --locked --test linux_desktop -- --include-ignored --test-threads=1
+
       - name: Build CLI with default features
         run: cargo build -p volty-tray --locked
 
@@ -98,10 +103,15 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Install packaging dependencies
         run: sudo apt-get update && sudo apt-get install -y desktop-file-utils dpkg-dev jq libdbus-1-dev libudev-dev libxkbcommon-x11-dev libwayland-dev libfontconfig-dev libvulkan-dev pkg-config
-      - name: Build package
-        run: bash scripts/build-deb.sh
+      - name: Build full and tray-only packages
+        run: |
+          bash scripts/build-deb.sh dist
+          bash scripts/build-deb.sh dist "" tray-only
       - name: Smoke test install, upgrade and removal
-        run: bash scripts/smoke-deb.sh dist/*.deb
+        run: |
+          for package in dist/*.deb; do
+            bash scripts/smoke-deb.sh "$package"
+          done
       - uses: actions/upload-artifact@v7
         with:
           name: linux-amd64-deb

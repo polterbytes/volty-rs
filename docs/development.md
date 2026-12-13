@@ -34,7 +34,7 @@ behavior need Windows and compatible hardware. A successful diagnostic command
 alone does not establish that the tray polls a device; verify it through the
 normal tray path.
 
-## Linux desktop beta
+## Linux desktop
 
 On Debian or Ubuntu, install `pkg-config`, `libudev-dev`, `libdbus-1-dev`, `libxkbcommon-x11-dev`, `libwayland-dev`, `libfontconfig-dev`, and `libvulkan-dev`.
 Use a normal desktop account to check hardware access. The status command also
@@ -55,6 +55,27 @@ with a synthetic BlueZ headset and checks the CLI, running tray, history
 database, and live dashboard readings. Ubuntu packaging CI also installs, upgrades,
 and removes the built package. For physical device tests, follow the
 [Linux capture procedure](hardware-capture.md#linux-snapshots).
+
+### Linux packages
+
+The default build includes the dashboard. For a tray-only development build,
+run `cargo build -p volty-tray --locked --no-default-features --features bluetooth`.
+The tray opens Settings. Battery history remains available through `volty history`.
+Both editions need the native UI dependencies for Settings and About.
+
+On Ubuntu 24.04 amd64, install `desktop-file-utils`, `dpkg-dev` and `jq`
+alongside the build dependencies above. Run these commands from the workspace
+root to create both packages and their SHA-256 files.
+
+```sh
+bash scripts/build-deb.sh dist
+bash scripts/build-deb.sh dist "" tray-only
+```
+
+The second argument optionally checks the release tag against the Cargo version.
+CI runs `scripts/smoke-deb.sh` separately for each package on a disposable host.
+The smoke test installs, upgrades and removes the package. The two packages
+conflict because both supply `/usr/bin/volty` and the same desktop launcher.
 
 ### Linux desktop E2E on a KVM host
 
@@ -201,7 +222,7 @@ cargo test -p volty-tray --features ui-preview --locked dashboard::preview
 
 ### Manage data
 
-Manage data uses the native dashboard shell, navigation, palette, typography, and DPI scaling. It shares Battery history’s device icons, series colors, battery indicator, table cell layout, and row highlighting. The device picker now uses the same inventory and selected identity as the other pages.
+Open **Settings → Manage data** in the full build. It uses the native dashboard shell, navigation, palette, typography, and DPI scaling. It shares Battery history’s device icons, series colors, battery indicator, table cell layout, and row highlighting. The device picker now uses the same inventory and selected identity as the other pages.
 
 Settings and Manage data share the responsive settings row, text field, and toggle. Manage data also reuses the dashboard’s background workers, refresh signals, and confirmation dialog. The dialog now shows the retention period, affected counts and device names, and the permanence warning. Cleanup rechecks the affected device identities, reading counts, and time bounds inside the deletion transaction.
 

@@ -2,10 +2,14 @@
 set -euo pipefail
 
 asset=$(realpath "$1")
-if [[ $(dpkg-query -W -f='${db:Status-Status}' volty 2>/dev/null || true) == installed ]]; then
-    echo "Run this smoke test on a system where Volty is not installed." >&2
-    exit 1
-fi
+package=$(dpkg-deb -f "$asset" Package)
+[[ $package == volty || $package == volty-tray-only ]]
+for candidate in volty volty-tray-only; do
+    if [[ $(dpkg-query -W -f='${db:Status-Status}' "$candidate" 2>/dev/null || true) == installed ]]; then
+        echo "Run this smoke test on a system where Volty is not installed." >&2
+        exit 1
+    fi
+done
 (cd "$(dirname "$asset")" && sha256sum --check "$(basename "$asset").sha256")
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
@@ -29,8 +33,16 @@ shopt -s nullglob
 rules=("$work/previous"/usr/lib/udev/rules.d/*.rules)
 
 check_install() {
-    test "$(dpkg-query -W -f='${Version}' volty)" = "$1"
+    test "$(dpkg-query -W -f='${Version}' "$package")" = "$1"
     /usr/bin/volty --help | grep -w tray
+    if [[ $package == volty-tray-only ]]; then
+        if /usr/bin/volty dashboard --help; then
+            echo "Tray-only package unexpectedly supports the dashboard" >&2
+            exit 1
+        fi
+    else
+        /usr/bin/volty dashboard --help | grep -F 'native battery history'
+    fi
     busctl --version
     desktop-file-validate "$launcher"
     grep -Fx 'Exec=volty tray' "$launcher"
@@ -46,7 +58,7 @@ sudo apt-get install -y --no-install-recommends "$work/previous.deb"
 check_install '0~smoke'
 sudo apt-get install -y --no-install-recommends "$asset"
 check_install "$version"
-sudo apt-get remove -y volty
+sudo apt-get remove -y "$package"
 test ! -e /usr/bin/volty
 test ! -e "$launcher"
 test ! -e "$icon"

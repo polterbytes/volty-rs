@@ -37,46 +37,63 @@ installs the portable executable for your Windows user and handles upgrades.
 
 ## Microsoft Store
 
-The Microsoft Store package receives updates through the Store. To start this
+The Microsoft Store package receives updates through the Store. Volty can close for an update and asks Windows to restart it afterwards. To start this
 edition at sign-in, enable **volty-rs** in **Windows Settings → Apps → Startup**.
 
 ## Ubuntu 24.04 LTS
 
-For a preview, download and extract the `linux-amd64-deb` artifact from the
-branch's successful GitHub Actions CI run. Tagged releases built with Linux
-support include `Volty-vX.Y.Z-linux-amd64.deb` and its matching `.deb.sha256`
-on the [releases page](https://github.com/PhilippPolterauer/volty-rs/releases).
-From the download directory, replace `X.Y.Z` with the release version:
+Download one package and its matching `.sha256` file from the
+[Volty releases page](https://github.com/polterbytes/volty-rs/releases).
+Both builds target amd64 and install the same `volty` command.
+
+| Build | Release file for 1.1.0 | Clicking the tray icon opens |
+| --- | --- | --- |
+| Full | `Volty-v1.1.0-linux-amd64.deb` | Battery history |
+| Tray-only | `Volty-v1.1.0-linux-amd64-tray-only.deb` | Settings |
+
+Both builds support monitoring, notifications, local history, Settings, About
+and the capture tools. Choose the full build for `volty dashboard`, interactive
+charts, CSV export from the chart and **Settings → Manage data**. The packages
+are mutually exclusive. Switching builds replaces the installed package and
+keeps your per-user settings and history.
+
+In the download directory, set `file` to the package you chose, then verify
+the checksum and install it.
 
 ```sh
-sha256sum --check Volty-vX.Y.Z-linux-amd64.deb.sha256 &&
-  sudo apt install ./Volty-vX.Y.Z-linux-amd64.deb
+file=Volty-v1.1.0-linux-amd64.deb
+sha256sum --check "$file.sha256" && sudo apt install "./$file"
 ```
 
 Open **Volty** from the applications menu or run `volty tray` as your desktop
 user. The tray icon requires a desktop session with StatusNotifierItem
 support, such as Waybar with the tray module, Xfce with the Status Tray
-plugin, or GNOME with the AppIndicator extension enabled. Click the icon
-to open the dashboard. Use Settings to select a device, percentage display,
-and battery colors.
+plugin, or GNOME with the AppIndicator extension enabled. Native windows
+require a Vulkan driver and a Wayland or X11 session.
+
+The tray menu lists device readings, **Settings**, **Refresh now** and **Quit**.
+The full build also offers **Open dashboard**. Linux polls every 30 seconds.
+Use **Refresh now** to check immediately after connecting a device. For
+diagnostics, see [Linux troubleshooting](diagnostics.md#linux-desktop).
 
 If a supported USB HID device was already plugged in, run
 `sudo udevadm control --reload-rules` and reconnect the device so udev can
 apply the packaged access rule.
 
-Verify the package version with `dpkg-query -W volty` and the executable
-with `volty --help`. To check desktop integration, open Volty in your desktop
-session and confirm that its tray icon appears.
+Check the installed version with `dpkg-query -W volty` or
+`dpkg-query -W volty-tray-only`. Run `volty --help` to list the commands
+in your build.
 
 - `volty status` prints live peripheral readings and their sources.
 - `volty history --csv` shows samples collected while the tray was running.
-- `volty dashboard` opens native battery history and device management on Wayland or X11. A Vulkan driver is required.
+- `volty dashboard` opens battery history in the full build.
 - `volty settings` opens alerts, appearance, and sign-in preferences. `volty about` opens About Volty.
 - `volty autostart enable` starts the installed tray at login for the current
   user. Use `volty autostart disable` to turn it off.
 
 Quit Volty and install the newer verified `.deb` with the same `apt install`
-command to upgrade. Use `sudo apt remove volty` to remove it. Both operations
+command to upgrade. Remove the installed build with `sudo apt remove volty`
+or `sudo apt remove volty-tray-only`. Both operations
 preserve user data in `$XDG_STATE_HOME/volty`, which defaults to
 `~/.local/state/volty` when `XDG_STATE_HOME` is unset.
 
@@ -147,47 +164,31 @@ dashboard uses the same system-aware appearance.
 
 ## Battery history dashboard
 
-Left-click the tray icon to open the native dashboard. The device list has a
-search field and a date-range picker. Select a device to see its battery trend,
-estimated time remaining, activity, and individual readings. **Refresh** reloads
-the latest saved history. The dashboard follows the app theme set in **Settings**.
+In the full build, click the tray icon or run `volty dashboard`. Select a
+device to see its battery trend, estimated time remaining, activity and
+individual readings. **Auto** fits the selected device’s recent readings.
+Choose **24h**, **7d**, **30d** or **All** to compare devices over a fixed range.
 
-Choose **Settings** in the dashboard or **Settings...** from the tray menu to
-open a dedicated native window for low-battery thresholds, repeat timing,
-notifications, tray icon style and theme, pinned device, and Windows startup.
-Use **Send a test notification** to verify Windows alerts.
-
-The native window also provides local history and diagnostic-file management.
-See [Dashboard options and data controls](diagnostics.md#battery-history-dashboard)
-for details.
-
-Unchecking a device in **Monitored Devices** excludes it from tray status,
-icon percentage, low-battery alerts, and battery history. Unlisted devices are
-monitored by default.
+Open **Settings → Manage data** to change monitoring or recording for a device,
+review old readings and remove diagnostic files. Pausing recording keeps live
+monitoring and alerts active. Turning monitoring off also stops recording.
+See [Dashboard options and data controls](diagnostics.md#battery-history-dashboard).
 
 ## Tray icon settings
 
-Choose **Settings...** from the tray menu, then set the tray icon contents:
+Open **Settings → Appearance & tray** to choose **Battery level** or
+**Percentage**, show digits inside the battery or pin a device. **Automatic**
+shows the lowest available monitored battery. The icon theme can follow
+Windows or use automatic contrast on Linux. Light and dark overrides are
+available on both platforms.
 
-- **Battery** (default): a battery glyph filled to the percentage.
-- **Percentage**: the number drawn using a built-in pixel font. The icon shows
-  the number without a percent sign; unknown levels use the neutral battery
-  icon.
-
-The same window can pin the icon to a discovered device. **Lowest monitored
-battery** restores the default. If a pinned device is missing or unchecked,
-Volty falls back to the lowest monitored percentage and reports **Pinned device
-unavailable**. The pin remains saved and takes effect again if the device
-returns.
-
-The window also offers a **Match Windows**, **Light**, or **Dark** icon theme and
-an optional percentage overlay. The theme and icon style are saved in
-`%APPDATA%\Volty\config.toml`; the pinned device remains in
-`%LOCALAPPDATA%\Volty\device-state.sqlite3`.
+In **Settings → Battery colors**, click a swatch or type a `#RRGGBB` value.
+Set the low and medium thresholds, choose a preview level and compare the
+icon on light and dark backgrounds. Select **Save changes** to apply it.
 
 ## Reset Volty
 
-**Reset Volty** asks for confirmation, deletes `%APPDATA%\Volty\config.toml` and
+On Windows, **Reset Volty** asks for confirmation, deletes `%APPDATA%\Volty\config.toml` and
 `%LOCALAPPDATA%\Volty\device-state.sqlite3`, disables Windows startup, and
 clears the old first-run startup preference. Volty then reinitializes with
 fresh defaults, including the compact tray menu. Logs and the battery history

@@ -23,11 +23,13 @@ separate USB and receiver entries.
 
 ## Implemented battery sources
 
-The Linux beta reads peripheral battery data through UPower, BlueZ Battery1,
+### Linux
+
+Volty reads peripheral battery data through UPower, BlueZ Battery1,
 the kernel power supply class, and Logitech HID++ over hidraw. Run
 `volty status` to see the device, reading, charge state, and source. The
-G502 X PLUS over USB and LIGHTSPEED and Bluetooth headsets still need physical
-Linux validation. See the [Linux capture procedure](hardware-capture.md#linux-snapshots).
+G502 X PLUS on LIGHTSPEED appears once when both HID++ and UPower report it.
+Physical validation across connections and Bluetooth headsets remains limited. See the [Linux capture procedure](hardware-capture.md#linux-snapshots).
 
 ### Windows
 

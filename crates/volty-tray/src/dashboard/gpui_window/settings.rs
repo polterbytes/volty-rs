@@ -6,8 +6,10 @@ use gpui::{
 };
 use gpui_component::{
     button::{Button, ButtonVariants},
+    color_picker::{ColorPicker, ColorPickerEvent, ColorPickerState},
     input::{Input, InputEvent, InputState},
     scroll::{Scrollbar, ScrollbarMode},
+    Colorize,
 };
 
 use crate::{
@@ -33,19 +35,22 @@ enum Destination {
     Close,
 }
 
-const SETTINGS_SECTIONS: [&str; 5] = [
+const SETTINGS_SECTIONS: [&str; 6] = [
     "Battery alerts",
     "Appearance & tray",
     "Battery colors",
     "Startup",
+    "Manage data",
     "About",
 ];
+const MANAGE_SECTION: usize = 4;
 const ABOUT_SECTION: usize = SETTINGS_SECTIONS.len() - 1;
 
 pub(super) struct State {
     worker: Worker,
     original: Option<Draft>,
     draft: Option<Draft>,
+    pickers: Option<[Entity<ColorPickerState>; 3]>,
     inputs: Option<[Entity<InputState>; 7]>,
     input_subscriptions: Vec<Subscription>,
     inventory: Vec<DashboardInventoryDevice>,
@@ -95,6 +100,7 @@ impl State {
             worker: Worker::start(wake, backend)?,
             original: None,
             draft: None,
+            pickers: None,
             inputs: None,
             input_subscriptions: Vec::new(),
             inventory: Vec::new(),
@@ -182,6 +188,44 @@ impl State {
                         }
                     }));
                 input
+            })
+        });
+        self.pickers = self.inputs.as_ref().map(|inputs| {
+            std::array::from_fn(|index| {
+                let input = inputs[index + 4].clone();
+                let initial = gpui::Hsla::parse_hex(&input.read(cx).value()).ok();
+                let picker = cx.new(|cx| {
+                    let mut picker = ColorPickerState::new(window, cx);
+                    if let Some(color) = initial {
+                        picker.set_value(color, window, cx);
+                    }
+                    picker
+                });
+                let field = input.clone();
+                self.input_subscriptions.push(cx.subscribe_in(
+                    &picker,
+                    window,
+                    move |_, _, event, window, cx| {
+                        if let ColorPickerEvent::Change(Some(color)) = event {
+                            let hex = gpui::Hsla { a: 1., ..*color }.to_hex();
+                            field.update(cx, |input, cx| input.set_value(hex, window, cx));
+                            cx.notify();
+                        }
+                    },
+                ));
+                let swatch = picker.clone();
+                self.input_subscriptions.push(cx.subscribe_in(
+                    &input,
+                    window,
+                    move |_, input, event, window, cx| {
+                        if matches!(event, InputEvent::Change) {
+                            if let Ok(color) = gpui::Hsla::parse_hex(&input.read(cx).value()) {
+                                swatch.update(cx, |picker, cx| picker.set_value(color, window, cx));
+                            }
+                        }
+                    },
+                ));
+                picker
             })
         });
     }
@@ -412,6 +456,10 @@ impl Dashboard {
         cx: &mut Context<Self>,
     ) -> Div {
         let rule_width = snap_stroke_width(BORDER_WIDTH, window.scale_factor());
+        if self.page == Page::Manage {
+            let manage = self.manage_page(p, window, cx);
+            return self.settings_body(p, manage, rule_width, cx).size_full();
+        }
         if self.settings.is_about() {
             let about = super::about(p, self.brand.clone(), self.show_font_license, cx);
             return div()
@@ -465,7 +513,6 @@ impl Dashboard {
             .and_then(|(edit, original)| edit.update(original).err());
         let notifications = section()
             .gap_4()
-            .gap_1()
             .child(heading("Battery alerts", Heading::Section))
             .child(row("Low-battery notifications", p).child(
                 toggle("notify", model.notifications_enabled, enabled, p, cx).on_click(
@@ -559,7 +606,7 @@ impl Dashboard {
             .child(
                 row("Tray battery", p).child(
                     segmented(p)
-                        .justify_end()
+                        .min_w_0()
                         .child(
                             segment(
                                 "pin-auto",
@@ -636,7 +683,7 @@ impl Dashboard {
                             .child(caption("0%", p))
                             .child(caption(
                                 format!(
-                                    "Red ≤ {}% · Yellow ≤ {}%",
+                                    "Low ≤ {}% · Medium ≤ {}%",
                                     map.red_max_percent, map.yellow_max_percent
                                 ),
                                 p,
@@ -644,26 +691,33 @@ impl Dashboard {
                             .child(caption("100%", p)),
                     )
             })
+            .child(row("Low maximum (%)", p).child(input(2)))
+            .child(row("Medium maximum (%)", p).child(input(3)))
             .children(
-                [
-                    "Red maximum (%)",
-                    "Yellow maximum (%)",
-                    "Red color (hex)",
-                    "Yellow color (hex)",
-                    "Green color (hex)",
-                ]
-                .into_iter()
-                .enumerate()
-                .map(|(index, label)| row(label, p).child(input(index + 2))),
+                ["Low battery", "Medium battery", "High battery"]
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, label)| {
+                        row(label, p).child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .when(enabled, |controls| {
+                                    controls.child(
+                                        ColorPicker::new(
+                                            &self.settings.pickers.as_ref().unwrap()[index],
+                                        )
+                                        .accessibility_label(format!("Choose {label} color")),
+                                    )
+                                })
+                                .child(input(index + 4).w(px(if enabled { 140. } else { 180. }))),
+                        )
+                    }),
             )
             .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap_2()
-                    .child(caption("Preview level", p))
-                    .child(segmented(p).children([10, 25, 52, 80, 100].map(|level| {
+                row("Preview level", p).child(segmented(p).children([10, 25, 52, 80, 100].map(
+                    |level| {
                         segment(
                             format!("icon-level-{level}"),
                             format!("{level}%"),
@@ -676,9 +730,10 @@ impl Dashboard {
                             this.settings.icon_level = level;
                             cx.notify();
                         }))
-                    })))
-                    .child(tray_preview(icons.clone())),
-            );
+                    },
+                ))),
+            )
+            .child(row("Live tray preview", p).child(tray_preview(icons.clone())));
         let startup = section()
             .gap_4()
             .child(heading("Startup", Heading::Section))
@@ -778,7 +833,11 @@ impl Dashboard {
         rule_width: Pixels,
         cx: &mut Context<Self>,
     ) -> Div {
-        let category = self.settings.category;
+        let category = if self.page == Page::Manage {
+            MANAGE_SECTION
+        } else {
+            self.settings.category
+        };
         let categories = div()
             .flex()
             .flex_col()
@@ -794,6 +853,7 @@ impl Dashboard {
                 SETTINGS_SECTIONS
                     .into_iter()
                     .enumerate()
+                    .filter(|(index, _)| *index != MANAGE_SECTION || Page::Manage.is_available())
                     .map(|(index, title)| {
                         let active = category == index;
                         let fill = if active { p.selected() } else { p.canvas };
@@ -816,16 +876,27 @@ impl Dashboard {
                             .focus(move |style| style.border_color(p.accent))
                             .child(
                                 caption(title, p)
+                                    .w_full()
+                                    .text_left()
                                     .text_size(super::typography::BODY)
                                     .text_color(text),
                             )
-                            .on_click(cx.listener(move |this, _, _, cx| {
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                if index == MANAGE_SECTION {
+                                    this.navigate(Page::Manage, window, cx);
+                                    return;
+                                }
                                 this.settings.show_category(index);
+                                this.navigate(Page::Settings, window, cx);
                                 cx.notify();
                             }))
                     }),
             );
-        div().flex().flex_1().min_h_0().child(categories).child(
+        let body = div().flex().flex_1().min_h_0().child(categories);
+        if self.page == Page::Manage {
+            return body.child(div().flex_1().min_w_0().min_h_0().child(content));
+        }
+        body.child(
             div()
                 .flex_1()
                 .min_w_0()
@@ -880,10 +951,9 @@ fn row(label: &'static str, p: Colors) -> Div {
     div()
         .flex()
         .items_center()
-        .justify_between()
         .gap_3()
         .min_h(px(32.))
-        .child(caption(label, p))
+        .child(caption(label, p).w(px(188.)).flex_none())
 }
 
 fn options(
@@ -895,25 +965,27 @@ fn options(
     cx: &mut Context<Dashboard>,
     edit: fn(&mut Draft, &'static str),
 ) -> Div {
-    row(label, p).child(segmented(p).justify_end().children(options.iter().map(
-        |&(value, choice)| {
-            segment(
-                format!("{label}-{value}"),
-                choice,
-                p,
-                current == value,
-                enabled,
-                cx,
-            )
-            .on_click(cx.listener(move |this, _, window, cx| {
-                if enabled {
-                    edit(this.settings.draft.as_mut().unwrap(), value);
-                    this.sync_theme(window, cx);
-                    cx.notify();
-                }
-            }))
-        },
-    )))
+    row(label, p).child(
+        segmented(p)
+            .min_w_0()
+            .children(options.iter().map(|&(value, choice)| {
+                segment(
+                    format!("{label}-{value}"),
+                    choice,
+                    p,
+                    current == value,
+                    enabled,
+                    cx,
+                )
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    if enabled {
+                        edit(this.settings.draft.as_mut().unwrap(), value);
+                        this.sync_theme(window, cx);
+                        cx.notify();
+                    }
+                }))
+            })),
+    )
 }
 
 fn error_text(message: impl Into<gpui::SharedString>, p: Colors) -> Div {

@@ -76,12 +76,25 @@ The Windows tray crate centralizes application icons in `app_icon.rs`.
 `dashboard/model.rs` prepares battery history for the native dashboard. GPUI
 provides the dashboard, Settings, and About in one window on Windows and Linux.
 
+The Linux tray opens the first available menu action when the user clicks its icon.
+The full build opens Battery history. With the `dashboard` feature disabled,
+the tray opens Settings and omits the dashboard and Manage data navigation.
+Both builds record local history and expose the history CLI.
+
 On Linux, the dashboard reads the tray's `VoltyLiveDevices` property on the
 session bus every five seconds. The tray applies monitoring, recording, and
 alert preferences on its next poll. Autostart uses the user's XDG configuration
 directory. GPUI selects Wayland or X11 from the desktop session. The tray
 publishes 16 and 32 pixel ARGB images over StatusNotifierItem so it also
 works on panels without battery icons in their icon theme.
+
+## History ranges
+
+In Auto mode, the history query groups readings by device and uses each
+device’s last timestamp as the end of its seven-day window. The chart fits
+the focused device and includes enabled forecasts. A fixed period uses one
+cutoff relative to the current time for all devices. The history CLI keeps
+its separate seven-day default.
 
 ## Reactive desktop state on Windows
 

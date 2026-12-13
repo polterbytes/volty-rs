@@ -544,6 +544,9 @@ fn verify_tray(mut mouse: Mouse) {
         };
 
         let labels = wait_for_mouse(63)?;
+        if !labels.contains_key("Settings") {
+            return Err("tray menu is missing Settings".into());
+        }
         let initial = pixmaps()?;
         mouse.set_percentage(35)?;
         click(&labels, "Refresh now")?;

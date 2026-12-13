@@ -12,15 +12,23 @@ use volty_battery::{
     BatteryPercentage, BatteryProvider, DeviceId, ProviderEvent, ScanMode, SourceReading,
 };
 
-const USAGE: &str = "Usage: volty [tray | status | history | dashboard | capture | autostart]
+fn usage() -> String {
+    let dashboard = if cfg!(feature = "dashboard") {
+        "  dashboard                 Open native battery history and device management\n"
+    } else {
+        ""
+    };
+    format!(
+        "Usage: volty [command]
 
   tray                      Monitor batteries in the desktop session (default)
   status                    Print current peripheral readings and their sources
   history                   Show recorded samples and summaries
-  dashboard                 Open native battery history and device management
-  settings | about          Open settings or About Volty
+{dashboard}  settings | about          Open settings or About Volty
   capture                   Capture, inspect or replay battery diagnostics
-  autostart enable|disable  Start the installed tray when you log in";
+  autostart enable|disable  Start the installed tray when you log in"
+    )
+}
 
 pub(crate) fn run(command: Option<&str>, args: &[String]) -> Result<(), Box<dyn Error>> {
     match command {
@@ -51,10 +59,10 @@ pub(crate) fn run(command: Option<&str>, args: &[String]) -> Result<(), Box<dyn 
         }
         Some("autostart") => autostart(args),
         Some("help" | "-h" | "--help") if args.is_empty() => {
-            println!("{USAGE}");
+            println!("{}", usage());
             Ok(())
         }
-        _ => Err(format!("invalid command or arguments\n{USAGE}").into()),
+        _ => Err(format!("invalid command or arguments\n{}", usage()).into()),
     }
 }
 

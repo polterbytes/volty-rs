@@ -21,10 +21,18 @@ const EXPIRE_AFTER: Duration = Duration::from_secs(90);
 
 #[derive(Clone, Copy)]
 enum Action {
-    Dashboard,
+    Open(&'static str),
     Refresh,
     Quit,
 }
+
+const MENU_ACTIONS: &[(i32, &str, Action)] = &[
+    #[cfg(feature = "dashboard")]
+    (1, "Open dashboard", Action::Open("dashboard")),
+    (4, "Settings", Action::Open("settings")),
+    (2, "Refresh now", Action::Refresh),
+    (3, "Quit", Action::Quit),
+];
 
 struct Device {
     reading: SourceReading,
@@ -85,18 +93,19 @@ impl Tray {
                     Variant(Box::new("submenu".to_owned())),
                 );
             }
+            5 => {
+                properties.insert("type".into(), Variant(Box::new("separator".to_owned())));
+            }
             1..=4 => {
-                if let Some(label) =
-                    ["Open dashboard", "Refresh now", "Quit"].get((id - 1) as usize)
-                {
-                    properties.insert("label".into(), Variant(Box::new(label.to_string())));
-                } else {
-                    properties.insert("type".into(), Variant(Box::new("separator".to_owned())));
-                }
+                let (_, label, _) = MENU_ACTIONS
+                    .iter()
+                    .find(|(key, _, _)| *key == id)
+                    .ok_or_else(|| MethodErr::failed("Unknown menu item"))?;
+                properties.insert("label".into(), Variant(Box::new(label.to_string())));
             }
             _ => {
                 let label = id
-                    .checked_sub(5)
+                    .checked_sub(6)
                     .and_then(|index| self.devices.get(index as usize))
                     .ok_or_else(|| MethodErr::failed("Unknown menu item"))?;
                 properties.insert("label".into(), Variant(Box::new(label.replace('_', "__"))));
@@ -107,7 +116,9 @@ impl Tray {
     }
 
     fn menu_ids(&self) -> impl Iterator<Item = i32> + '_ {
-        (5..5 + self.devices.len() as i32).chain([4, 1, 2, 3])
+        (6..6 + self.devices.len() as i32)
+            .chain([5])
+            .chain(MENU_ACTIONS.iter().map(|item| item.0))
     }
 
     fn layout(&self, id: i32, depth: i32, names: &[String]) -> Result<Layout, MethodErr> {
@@ -128,9 +139,7 @@ impl Tray {
 
     fn click(&mut self, id: i32, event: &str) {
         if event == "clicked" {
-            if let Some(action) = id.checked_sub(1).and_then(|index| {
-                [Action::Dashboard, Action::Refresh, Action::Quit].get(index as usize)
-            }) {
+            if let Some((_, _, action)) = MENU_ACTIONS.iter().find(|(key, _, _)| *key == id) {
                 self.actions.push(*action);
             }
         }
@@ -230,7 +239,7 @@ fn export_tray(session: &Connection, tray: Arc<Mutex<Tray>>) {
             ("x", "y"),
             (),
             |_, tray: &mut State, _: (i32, i32)| {
-                tray.lock().unwrap().actions.push(Action::Dashboard);
+                tray.lock().unwrap().actions.push(MENU_ACTIONS[0].2);
                 Ok(())
             },
         );
@@ -533,13 +542,13 @@ pub(crate) fn run() -> Result<(), Box<dyn Error>> {
         for action in std::mem::take(&mut tray.lock().unwrap().actions) {
             match action {
                 Action::Refresh => next_poll = Instant::now(),
-                Action::Dashboard => match Command::new(&executable)
-                    .arg("dashboard")
+                Action::Open(page) => match Command::new(&executable)
+                    .arg(page)
                     .stdin(Stdio::null())
                     .spawn()
                 {
                     Ok(child) => dashboards.push(child),
-                    Err(err) => eprintln!("Volty: could not open dashboard: {err}"),
+                    Err(err) => eprintln!("Volty: could not open {page}: {err}"),
                 },
                 Action::Quit => return Ok(()),
             }

@@ -61,7 +61,7 @@ fn run(command: &mut Command) -> Output {
 }
 
 #[test]
-fn private_bus_reading_reaches_status_history_and_dashboard() {
+fn private_bus_reading_reaches_status_history_and_tray() {
     let dir = tempfile::tempdir().unwrap();
     let mut daemon = ChildGuard(
         Command::new("dbus-daemon")
@@ -184,7 +184,13 @@ fn private_bus_reading_reaches_status_history_and_dashboard() {
             (0_i32, 1_i32, Vec::<String>::new()),
         )
         .unwrap();
-    assert!(format!("{layout:?}").contains("Integration headset: 63%"));
+    let menu_text = format!("{layout:?}");
+    assert!(menu_text.contains("Integration headset: 63%"));
+    assert!(menu_text.contains("Settings"));
+    assert_eq!(
+        menu_text.contains("Open dashboard"),
+        cfg!(feature = "dashboard")
+    );
     percent.store(9, Ordering::Relaxed);
     menu.method_call::<(), _, _, _>(
         "com.canonical.dbusmenu",
@@ -249,8 +255,18 @@ fn private_bus_reading_reaches_status_history_and_dashboard() {
         assert!(Instant::now() < deadline, "tray did not quit");
         thread::sleep(Duration::from_millis(50));
     }
-    let help = run(volty().args(["dashboard", "--help"]));
-    assert!(String::from_utf8_lossy(&help.stdout).contains("native battery history"));
+    let help = run(volty().arg("--help"));
+    assert_eq!(
+        String::from_utf8_lossy(&help.stdout).contains("dashboard"),
+        cfg!(feature = "dashboard")
+    );
+    let dashboard = volty().args(["dashboard", "--help"]).output().unwrap();
+    assert_eq!(dashboard.status.success(), cfg!(feature = "dashboard"));
+    if cfg!(feature = "dashboard") {
+        assert!(String::from_utf8_lossy(&dashboard.stdout).contains("native battery history"));
+    } else {
+        assert!(String::from_utf8_lossy(&dashboard.stderr).contains("tray-only"));
+    }
     run(volty().args(["autostart", "enable"]));
     let launcher = dir.path().join(Path::new("config/autostart/volty.desktop"));
     assert!(std::fs::read_to_string(&launcher)
@@ -262,11 +278,16 @@ fn private_bus_reading_reaches_status_history_and_dashboard() {
 
 #[test]
 #[ignore = "requires an isolated X11 display, xwininfo, Vulkan and a session bus"]
-fn native_dashboard_opens_on_x11() {
+fn native_window_opens_on_x11() {
+    let (page, title) = if cfg!(feature = "dashboard") {
+        ("dashboard", "\"Volty Dashboard\"")
+    } else {
+        ("settings", "\"Volty\"")
+    };
     let dir = tempfile::tempdir().unwrap();
     let mut dashboard = ChildGuard(
         Command::new(env!("CARGO_BIN_EXE_volty"))
-            .arg("dashboard")
+            .arg(page)
             .env_remove("WAYLAND_DISPLAY")
             .env("XDG_CONFIG_HOME", dir.path().join("config"))
             .env("XDG_STATE_HOME", dir.path().join("state"))
@@ -276,13 +297,13 @@ fn native_dashboard_opens_on_x11() {
     let deadline = Instant::now() + Duration::from_secs(15);
     loop {
         if let Some(status) = dashboard.0.try_wait().unwrap() {
-            panic!("native dashboard exited before opening: {status}");
+            panic!("native {page} exited before opening: {status}");
         }
         let tree = run(Command::new("xwininfo").args(["-root", "-tree"]));
-        if String::from_utf8_lossy(&tree.stdout).contains("\"Volty Dashboard\"") {
+        if String::from_utf8_lossy(&tree.stdout).contains(title) {
             break;
         }
-        assert!(Instant::now() < deadline, "native dashboard did not open");
+        assert!(Instant::now() < deadline, "native {page} did not open");
         thread::sleep(Duration::from_millis(100));
     }
 }
