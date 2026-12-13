@@ -171,21 +171,36 @@ fn private_bus_reading_reaches_status_history_and_tray() {
         item.get::<Vec<(i32, i32, Vec<u8>)>>("org.kde.StatusNotifierItem", "IconPixmap")
             .unwrap()
     };
-    let initial = pixmaps();
-    assert!(!initial.is_empty());
     let menu: dbus::Path<'static> = item.get("org.kde.StatusNotifierItem", "Menu").unwrap();
     let menu = client.with_proxy(&name, menu, Duration::from_secs(3));
     use dbus::arg::{PropMap, RefArg, Variant};
     type Layout = (i32, PropMap, Vec<Variant<Box<dyn RefArg>>>);
-    let (_, layout): (u32, Layout) = menu
-        .method_call(
-            "com.canonical.dbusmenu",
-            "GetLayout",
-            (0_i32, 1_i32, Vec::<String>::new()),
-        )
-        .unwrap();
-    let menu_text = format!("{layout:?}");
-    assert!(menu_text.contains("Integration headset: 63%"));
+    let wait_for_reading = |percent: u8| {
+        let expected = format!("Integration headset: {percent}%");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let (_, layout): (u32, Layout) = menu
+                .method_call(
+                    "com.canonical.dbusmenu",
+                    "GetLayout",
+                    (0_i32, 1_i32, Vec::<String>::new()),
+                )
+                .unwrap();
+            let text = format!("{layout:?}");
+            if text.contains(&expected) {
+                break text;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "Timed out waiting for {expected:?} in tray menu: {text}"
+            );
+            thread::sleep(Duration::from_millis(50));
+        }
+    };
+    // History is written before the tray publishes the corresponding menu and icon.
+    let menu_text = wait_for_reading(63);
+    let initial = pixmaps();
+    assert!(!initial.is_empty());
     assert!(menu_text.contains("Settings"));
     assert_eq!(
         menu_text.contains("Open dashboard"),
@@ -198,21 +213,7 @@ fn private_bus_reading_reaches_status_history_and_tray() {
         (2_i32, "clicked", Variant(0_i32), 0_u32),
     )
     .unwrap();
-    let deadline = Instant::now() + Duration::from_secs(5);
-    loop {
-        let (_, layout): (u32, Layout) = menu
-            .method_call(
-                "com.canonical.dbusmenu",
-                "GetLayout",
-                (0_i32, 1_i32, Vec::<String>::new()),
-            )
-            .unwrap();
-        if format!("{layout:?}").contains("Integration headset: 9%") {
-            break;
-        }
-        assert!(Instant::now() < deadline, "Refresh did not update the menu");
-        thread::sleep(Duration::from_millis(50));
-    }
+    wait_for_reading(9);
     assert_ne!(
         initial,
         pixmaps(),
