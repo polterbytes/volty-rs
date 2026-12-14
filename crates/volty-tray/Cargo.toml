@@ -25,10 +25,12 @@ name = "volty"
 path = "src/main.rs"
 
 [build-dependencies]
+miniz_oxide = "0.9"
 winresource = { version = "0.1", default-features = false }
 
 [target.'cfg(any(windows, target_os = "linux"))'.dependencies]
 toml_edit = "0.25"
+miniz_oxide = "0.9"
 image = { version = "0.25", default-features = false, features = ["png"] }
 toml.workspace = true
 swash = "0.2.10"
@@ -83,7 +85,7 @@ windows-sys = { version = "0.101", features = [
 ] }
 winreg = "0.56"
 semver = { version = "1", optional = true }
-ureq = { version = "2.12", default-features = false, features = ["tls"], optional = true }
+ureq = { version = "2.12", default-features = false, features = ["native-tls"], optional = true }
 
 [target.'cfg(any(target_os = "linux", all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))'.dependencies]
 rusqlite = { version = "0.41.1", features = ["bundled"], default-features = false }

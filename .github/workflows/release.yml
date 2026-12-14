@@ -71,9 +71,10 @@ jobs:
           if ($null -eq $package) {
             throw "Could not find the volty-tray package in cargo metadata."
           }
-          $expectedTag = "v$($package.version)"
-          if ($env:GITHUB_REF_NAME -ne $expectedTag) {
-            throw "Release tag '$env:GITHUB_REF_NAME' must match package version '$expectedTag'."
+          $packageTag = "v$($package.version)"
+          $baseTag = $env:GITHUB_REF_NAME -replace '-(?:tray-only|linux-rc)\.[0-9]+$', ''
+          if ($baseTag -ne $packageTag) {
+            throw "Release tag '$env:GITHUB_REF_NAME' must match package version '$packageTag'."
           }
 
       - name: Check formatting
@@ -102,6 +103,13 @@ jobs:
           }
           cargo build --locked --release --target x86_64-pc-windows-msvc --package volty-tray @features
 
+      - name: Build tray-only release executable
+        if: env.TRAY_ONLY != 'true'
+        shell: pwsh
+        run: |
+          $env:CARGO_TARGET_DIR = "target\tray-only"
+          cargo build --locked --release --target x86_64-pc-windows-msvc --package volty-tray --no-default-features --features bluetooth
+
       - name: Build Microsoft Store package without self-updates
         if: env.TRAY_ONLY != 'true'
         shell: pwsh
@@ -117,17 +125,41 @@ jobs:
       - name: Prepare release assets
         shell: pwsh
         run: |
-          $assetName = "Volty-$env:GITHUB_REF_NAME-x86_64-pc-windows-msvc.exe"
-          $source = Join-Path $env:GITHUB_WORKSPACE "target\x86_64-pc-windows-msvc\release\volty.exe"
-          $dist = Join-Path $env:GITHUB_WORKSPACE "dist"
-          if (-not (Test-Path -LiteralPath $source -PathType Leaf)) {
-            throw "Release executable was not produced: $source"
+          $fullSource = Join-Path $env:GITHUB_WORKSPACE "target\x86_64-pc-windows-msvc\release\volty.exe"
+          $traySource = Join-Path $env:GITHUB_WORKSPACE "target\tray-only\x86_64-pc-windows-msvc\release\volty.exe"
+          if ($env:TRAY_ONLY -eq 'true') {
+            $traySource = $fullSource
           }
+          $dist = Join-Path $env:GITHUB_WORKSPACE "dist"
           New-Item -ItemType Directory -Path $dist -Force | Out-Null
-          $asset = Join-Path $dist $assetName
-          Copy-Item -LiteralPath $source -Destination $asset
-          $hash = (Get-FileHash -LiteralPath $asset -Algorithm SHA256).Hash.ToLowerInvariant()
-          Set-Content -LiteralPath "${asset}.sha256" -Encoding ascii -NoNewline -Value "$hash  $assetName`n"
+
+          $assets = @()
+          if ($env:TRAY_ONLY -eq 'true') {
+            $assets += @{
+              Name = "Volty-$env:GITHUB_REF_NAME-tray-only-x86_64-pc-windows-msvc.exe"
+              Source = $traySource
+            }
+          } else {
+            $assets += @{
+              Name = "Volty-$env:GITHUB_REF_NAME-x86_64-pc-windows-msvc.exe"
+              Source = $fullSource
+            }
+            $assets += @{
+              Name = "Volty-$env:GITHUB_REF_NAME-tray-only-x86_64-pc-windows-msvc.exe"
+              Source = $traySource
+            }
+          }
+
+          foreach ($asset in $assets) {
+            if (-not (Test-Path -LiteralPath $asset.Source -PathType Leaf)) {
+              throw "Release executable was not produced: $($asset.Source)"
+            }
+            $assetName = $asset.Name
+            $destination = Join-Path $dist $assetName
+            Copy-Item -LiteralPath $asset.Source -Destination $destination
+            $hash = (Get-FileHash -LiteralPath $destination -Algorithm SHA256).Hash.ToLowerInvariant()
+            Set-Content -LiteralPath "${destination}.sha256" -Encoding ascii -NoNewline -Value "$hash  $assetName`n"
+          }
 
       - uses: actions/upload-artifact@v7
         with:
@@ -177,11 +209,24 @@ jobs:
             (Join-Path $dist "Volty-$env:GITHUB_REF_NAME-linux-amd64-tray-only.deb.sha256")
           )
           if (-not $linuxCandidate) {
-            $assetName = "Volty-$env:GITHUB_REF_NAME-x86_64-pc-windows-msvc.exe"
-            $assets += @(
-              (Join-Path $dist $assetName)
-              (Join-Path $dist "${assetName}.sha256")
-            )
+            if ($env:TRAY_ONLY -eq 'true') {
+              $trayAssetName = "Volty-$env:GITHUB_REF_NAME-tray-only-x86_64-pc-windows-msvc.exe"
+              $assets += @(
+                (Join-Path $dist $trayAssetName)
+                (Join-Path $dist "${trayAssetName}.sha256")
+              )
+            } else {
+              $assetName = "Volty-$env:GITHUB_REF_NAME-x86_64-pc-windows-msvc.exe"
+              $assets += @(
+                (Join-Path $dist $assetName)
+                (Join-Path $dist "${assetName}.sha256")
+              )
+              $trayAssetName = "Volty-$env:GITHUB_REF_NAME-tray-only-x86_64-pc-windows-msvc.exe"
+              $assets += @(
+                (Join-Path $dist $trayAssetName)
+                (Join-Path $dist "${trayAssetName}.sha256")
+              )
+            }
           }
           if (-not $linuxCandidate -and $env:TRAY_ONLY -ne 'true') {
             $assets += @(

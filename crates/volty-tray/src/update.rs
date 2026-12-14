@@ -70,7 +70,7 @@ pub fn check_for_update() -> Result<Option<UpdateInfo>, Box<dyn Error>> {
         return Ok(None);
     }
 
-    let response = http_agent()
+    let response = http_agent()?
         .get(RELEASE_API_URL)
         .set("Accept", "application/vnd.github+json")
         .set("X-GitHub-Api-Version", "2022-11-28")
@@ -140,7 +140,7 @@ pub fn install_and_launch(update: UpdateInfo) -> Result<(), Box<dyn Error>> {
     let progress = UpdateProgress::start(&update.version);
 
     let result = (|| {
-        let checksum_response = http_agent()
+        let checksum_response = http_agent()?
             .get(&update.checksum_url)
             .set("User-Agent", USER_AGENT)
             .call()
@@ -590,7 +590,7 @@ fn download_verified_executable(
     expected_hash: &str,
     progress: &UpdateProgress,
 ) -> Result<(), UpdateError> {
-    let response = http_agent()
+    let response = http_agent()?
         .get(url)
         .set("User-Agent", USER_AGENT)
         .call()
@@ -791,10 +791,13 @@ fn read_limited(
     Ok(contents)
 }
 
-fn http_agent() -> ureq::Agent {
-    ureq::AgentBuilder::new()
+fn http_agent() -> Result<ureq::Agent, UpdateError> {
+    let tls = ureq::native_tls::TlsConnector::new()
+        .map_err(|error| UpdateError::new(format!("could not initialize Windows TLS: {error}")))?;
+    Ok(ureq::AgentBuilder::new()
+        .tls_connector(std::sync::Arc::new(tls))
         .timeout(Duration::from_secs(30))
-        .build()
+        .build())
 }
 
 fn digest_to_hex(digest: &[u8]) -> String {

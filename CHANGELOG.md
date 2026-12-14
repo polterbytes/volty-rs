@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-14
+
+### Added
+
+- Windows releases now include a separate tray-only standalone executable for monitoring, alerts, local history, Settings, and About without the dashboard.
+- Volty now bundles compressed Inter fonts to reduce packaged application size.
+
+### Changed
+
+- Windows update downloads use the native system TLS implementation for more reliable update checks and downloads.
+- Release builds use aggressive size optimization and binary stripping to reduce executable size.
+
 ## [1.1.0] - 2026-12-13
 
 ### Added

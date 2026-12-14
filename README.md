@@ -53,6 +53,7 @@ on x64 PCs.
 
 - **Microsoft Store** handles installation and updates. [Get Volty](https://apps.microsoft.com/detail/9np6xlpqmd7b)
 - **Standalone** runs without an installer. Download the `Volty-v*-x86_64-pc-windows-msvc.exe` release asset and open it. [Latest release](https://github.com/polterbytes/volty-rs/releases/latest)
+- **Tray-only standalone** runs without the dashboard or data-management window. Download `Volty-v*-tray-only-x86_64-pc-windows-msvc.exe` from the same release.
 
 The standalone EXE requires the x64 Microsoft Visual C++ Redistributable.
 Other apps and games often install it, so it may already be on your PC.

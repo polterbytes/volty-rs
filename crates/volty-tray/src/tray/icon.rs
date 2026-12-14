@@ -201,7 +201,7 @@ fn render_percentage(
 
 #[cfg(target_os = "linux")]
 fn percentage_font() -> Result<FontRef<'static>, TrayError> {
-    FontRef::from_index(include_bytes!("../../assets/fonts/Inter-SemiBold.ttf"), 0)
+    FontRef::from_index(&crate::fonts::SEMIBOLD, 0)
         .ok_or_else(|| TrayError::new("could not load the bundled Inter font"))
 }
 

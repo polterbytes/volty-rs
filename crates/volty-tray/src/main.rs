@@ -14,6 +14,8 @@ mod config;
 mod dashboard;
 #[cfg(windows)]
 mod diagnose;
+#[cfg(any(windows, target_os = "linux"))]
+mod fonts;
 mod hid_cli;
 #[cfg(any(windows, target_os = "linux"))]
 mod history;
