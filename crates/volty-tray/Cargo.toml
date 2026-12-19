@@ -85,7 +85,7 @@ windows-sys = { version = "0.101", features = [
 ] }
 winreg = "0.56"
 semver = { version = "1", optional = true }
-ureq = { version = "2.12", default-features = false, features = ["native-tls"], optional = true }
+ureq = { version = "3.6", default-features = false, features = ["native-tls"], optional = true }
 
 [target.'cfg(any(target_os = "linux", all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))'.dependencies]
 rusqlite = { version = "0.41.1", features = ["bundled"], default-features = false }
