@@ -88,7 +88,7 @@ semver = { version = "1", optional = true }
 ureq = { version = "2.12", default-features = false, features = ["native-tls"], optional = true }
 
 [target.'cfg(any(target_os = "linux", all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))'.dependencies]
-rusqlite = { version = "0.41.1", features = ["bundled"], default-features = false }
+rusqlite = { version = "0.44.0", features = ["bundled"], default-features = false }
 
 [lints]
 workspace = true
